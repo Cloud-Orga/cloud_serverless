@@ -1,0 +1,148 @@
+package admincmd
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+var publishedAt = time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+
+type fakeState struct {
+	paused   bool
+	pausedAt time.Time
+	err      error
+}
+
+func (f *fakeState) SetPaused(_ context.Context, paused bool, _ string, at time.Time) (bool, error) {
+	if f.err != nil {
+		return false, f.err
+	}
+	if f.pausedAt.After(at) {
+		return false, nil
+	}
+	f.paused, f.pausedAt = paused, at
+	return true, nil
+}
+
+func adminCmd(sub string) adminCommand {
+	return adminCommand{
+		ApplicationID: "app", Token: "tok", Command: "admin", UserID: "u1", Roles: []string{"admin"},
+		Options: json.RawMessage(`[{"name":"` + sub + `","type":1}]`),
+	}
+}
+
+func testDeps(state *fakeState) deps {
+	return deps{state: state, adminRoles: []string{"admin"}, reply: func(context.Context, string, string, string) error { return nil }}
+}
+
+func TestPauseEtReprise(t *testing.T) {
+	state := &fakeState{}
+	d := testDeps(state)
+
+	msg, err := process(context.Background(), d, adminCmd("pause"), publishedAt)
+	if err != nil || !state.paused || !strings.Contains(msg, "pause") {
+		t.Fatalf("pause : msg=%q err=%v paused=%v", msg, err, state.paused)
+	}
+	msg, err = process(context.Background(), d, adminCmd("resume"), publishedAt.Add(time.Second))
+	if err != nil || state.paused || msg != "Dessin repris." {
+		t.Fatalf("resume : msg=%q err=%v paused=%v", msg, err, state.paused)
+	}
+}
+
+func TestPauseReessayeeApresUneReprise(t *testing.T) {
+	state := &fakeState{pausedAt: publishedAt.Add(time.Minute)}
+	msg, err := process(context.Background(), testDeps(state), adminCmd("pause"), publishedAt)
+	if err != nil || state.paused || !strings.Contains(msg, "ignorée") {
+		t.Errorf("une pause plus ancienne que la dernière reprise doit être ignorée : msg=%q paused=%v", msg, state.paused)
+	}
+}
+
+func TestNonAdminRefuse(t *testing.T) {
+	state := &fakeState{}
+	cmd := adminCmd("pause")
+	cmd.Roles = []string{"membre"}
+	msg, err := process(context.Background(), testDeps(state), cmd, publishedAt)
+	if err != nil || state.paused || msg != "Commande réservée aux administrateurs." {
+		t.Errorf("msg=%q err=%v paused=%v", msg, err, state.paused)
+	}
+}
+
+func TestSousCommandeInconnue(t *testing.T) {
+	msg, err := process(context.Background(), testDeps(&fakeState{}), adminCmd("dance"), publishedAt)
+	if err != nil || !strings.Contains(msg, "inconnue") {
+		t.Errorf("msg=%q err=%v", msg, err)
+	}
+}
+
+// push construit la requête de Pub/Sub et appelle le handler avec les dépendances données.
+func push(t *testing.T, d deps, cmd adminCommand, attempt int) *httptest.ResponseRecorder {
+	t.Helper()
+	orig := buildDeps
+	buildDeps = func() (deps, error) { return d, nil }
+	t.Cleanup(func() { buildDeps = orig })
+
+	data, _ := json.Marshal(cmd)
+	env := map[string]any{
+		"message":         map[string]any{"data": data, "messageId": "m1", "publishTime": publishedAt},
+		"deliveryAttempt": attempt,
+	}
+	body, _ := json.Marshal(env)
+	rec := httptest.NewRecorder()
+	handle(rec, httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body)))
+	return rec
+}
+
+func TestEchecReessayeAvantLaDerniereTentative(t *testing.T) {
+	replies := 0
+	d := testDeps(&fakeState{err: errors.New("firestore indisponible")})
+	d.reply = func(context.Context, string, string, string) error { replies++; return nil }
+
+	if rec := push(t, d, adminCmd("pause"), 1); rec.Code != http.StatusInternalServerError || replies != 0 {
+		t.Errorf("statut=%d réponses=%d, attendu 500 sans réponse (Pub/Sub réessaie)", rec.Code, replies)
+	}
+}
+
+func TestEchecPrevientALaDerniereTentative(t *testing.T) {
+	var got string
+	d := testDeps(&fakeState{err: errors.New("firestore indisponible")})
+	d.reply = func(_ context.Context, _, _, content string) error { got = content; return nil }
+
+	if rec := push(t, d, adminCmd("pause"), maxAttempts); rec.Code != http.StatusOK || !strings.Contains(got, "échoué") {
+		t.Errorf("statut=%d réponse=%q", rec.Code, got)
+	}
+}
+
+func TestReponseImpossibleNeRejouePasLaCommande(t *testing.T) {
+	d := testDeps(&fakeState{})
+	d.reply = func(context.Context, string, string, string) error { return errors.New("discord indisponible") }
+
+	if rec := push(t, d, adminCmd("pause"), 1); rec.Code != http.StatusOK {
+		t.Errorf("statut = %d, attendu 200 : la pause est déjà appliquée", rec.Code)
+	}
+}
+
+func TestReplyModifieLeMessageOriginal(t *testing.T) {
+	var method, path, body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		method, path, body = r.Method, r.URL.Path, string(b)
+	}))
+	defer srv.Close()
+	discordAPI = srv.URL
+	t.Cleanup(func() { discordAPI = "https://discord.com/api/v10" })
+
+	if err := reply(context.Background(), "app", "tok", "Dessin repris."); err != nil {
+		t.Fatal(err)
+	}
+	if method != http.MethodPatch || path != "/webhooks/app/tok/messages/@original" || !strings.Contains(body, "Dessin repris.") {
+		t.Errorf("%s %s %s", method, path, body)
+	}
+}
