@@ -301,6 +301,24 @@ export class DrawQueue {
         }
     }
 
+    /**
+     * After an admin clear: pixels accepted before it are dropped by the worker and
+     * will never be confirmed. Stop waiting for them instead of reporting them as lost.
+     */
+    forgetAccepted(): void {
+        if (this.disposed) return;
+        let changed = false;
+        for (const e of [...this.entries.values()]) {
+            if (e.state !== 'accepted') continue;
+            this.settle(e);
+            changed = true;
+        }
+        if (changed) {
+            this.commit(true);
+            this.pump();
+        }
+    }
+
     /** Called by the runtime with config/state.paused: queued pixels wait for the end of the pause */
     setHeld(held: boolean): void {
         if (this.disposed || this.held === held) return;
