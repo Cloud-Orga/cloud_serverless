@@ -40,6 +40,19 @@ func TestLaLimiteParDefautEstAppliquee(t *testing.T) {
 	}
 }
 
+func TestLaLimiteAppliqueeEstEnregistree(t *testing.T) {
+	s := rateState{Limit: intPtr(5)}
+	feed(&s, 1, at(1), 20)
+	if s.Max != 5 {
+		t.Errorf("Max = %d, attendu la surcharge 5 (le front la lit)", s.Max)
+	}
+	s = rateState{Limit: intPtr(-3)}
+	feed(&s, 1, at(1), 20)
+	if s.Max != 0 {
+		t.Errorf("Max = %d, attendu 0 pour une surcharge négative", s.Max)
+	}
+}
+
 func TestLaMinuteSuivanteRepartDeZero(t *testing.T) {
 	var s rateState
 	feed(&s, 20, at(5), 20)

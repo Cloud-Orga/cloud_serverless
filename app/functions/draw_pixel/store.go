@@ -130,7 +130,7 @@ func savePixelCounted(ctx context.Context, c *firestore.Client, ref, rlRef *fire
 			limited = true
 			return nil // rien n'est écrit : ni le pixel, ni le compteur
 		}
-		if err := tx.Set(rlRef, map[string]any{"window": next.Window, "count": next.Count}, firestore.MergeAll); err != nil {
+		if err := tx.Set(rlRef, map[string]any{"window": next.Window, "count": next.Count, "max": next.Max}, firestore.MergeAll); err != nil {
 			return err
 		}
 		return tx.Set(ref, pixelData(evt, at))

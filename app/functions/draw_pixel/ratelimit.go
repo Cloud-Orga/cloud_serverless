@@ -26,6 +26,8 @@ type rateState struct {
 	Count  int   `firestore:"count"`  // pixels acceptés dans cette minute
 	// Limit remplace la valeur par défaut pour cet utilisateur ; absent = défaut ; 0 = utilisateur bloqué.
 	Limit *int `firestore:"limit"`
+	// Max : la limite appliquée à la dernière écriture, que le front lit pour savoir quand reprendre.
+	Max int `firestore:"max"`
 }
 
 // perMinuteDefault lit RATE_LIMIT_PER_MINUTE ; une valeur absente ou invalide donne la valeur du sujet.
@@ -36,15 +38,19 @@ func perMinuteDefault() int {
 	return defaultPerMinute
 }
 
-// next décide du sort d'un pixel publié à l'instant at, et renvoie le nouvel état.
-func (s rateState) next(at time.Time, def int) (rateState, bool) {
+// effectiveLimit : la surcharge de l'utilisateur si elle existe, sinon def ; jamais négative.
+func (s rateState) effectiveLimit(def int) int {
 	limit := def
 	if s.Limit != nil {
 		limit = *s.Limit
 	}
-	if limit < 0 {
-		limit = 0
-	}
+	return max(limit, 0)
+}
+
+// next décide du sort d'un pixel publié à l'instant at, et renvoie le nouvel état.
+func (s rateState) next(at time.Time, def int) (rateState, bool) {
+	limit := s.effectiveLimit(def)
+	s.Max = limit
 	window := at.Unix() / 60
 	if window > s.Window {
 		// nouvelle minute : le compteur repart de zéro
