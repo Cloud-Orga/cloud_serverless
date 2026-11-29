@@ -8,7 +8,10 @@ import type { DrawWait } from '../../types';
 
 /**
  * Draw queue activity, shown as a strip at the top of the toolbar. It opens and
- * closes by animating its height so the rest of the toolbar never jumps.
+ * closes by animating its height so the rest of the toolbar never jumps. The counts
+ * change several times per second: one line of fixed height, text on the left with
+ * fixed-width digits, and "Annuler la file" pinned on the right (its place is kept
+ * while it is hidden), so nothing moves under the pointer.
  */
 export function DrawActivity() {
     const { queued, inFlight, awaiting, waitingFor, resumeAt, limit } = useUIStore(
@@ -24,39 +27,30 @@ export function DrawActivity() {
     const seconds = useCountdown(resumeAt);
     const sending = queued + inFlight;
     const visible = sending + awaiting > 0 || waitingFor !== null;
-    const inQueue = sending > 0 && <span className="font-normal text-gray-300"> · {countLabel(sending, 'pixel')} en file</span>;
 
-    let main;
+    let icon;
+    let tone;
+    let label;
+    let detail = '';
     if (waitingFor !== null) {
-        main = (
-            <span className="inline-flex items-center gap-1.5 font-medium text-amber-300">
-                {waitingFor === 'limit' ? <Timer size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />}
-                {waitMessage(waitingFor, limit, seconds)}
-                {inQueue}
-            </span>
-        );
+        icon = waitingFor === 'limit' ? <Timer size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />;
+        tone = 'font-medium text-amber-300';
+        label = waitMessage(waitingFor, limit, seconds);
+        if (sending > 0) detail = `${countLabel(sending, 'pixel')} en file`;
     } else if (sending > 0) {
-        main = (
-            <span className="inline-flex items-center gap-1.5 text-gray-100">
-                <Loader2 size={14} className="animate-spin text-indigo-300" aria-hidden="true" />
-                Envoi de {countLabel(sending, 'pixel')}…
-            </span>
-        );
+        icon = <Loader2 size={14} className="animate-spin text-indigo-300" aria-hidden="true" />;
+        tone = 'text-gray-100';
+        label = `Envoi de ${countLabel(sending, 'pixel')}…`;
+        if (awaiting > 0) detail = `${formatCount(awaiting)} à confirmer`;
     } else if (awaiting > 0) {
-        main = (
-            <span className="inline-flex items-center gap-1.5 text-gray-100">
-                <Loader2 size={14} className="animate-spin text-indigo-300" aria-hidden="true" />
-                {formatCount(awaiting)} en attente de confirmation
-            </span>
-        );
+        icon = <Loader2 size={14} className="animate-spin text-indigo-300" aria-hidden="true" />;
+        tone = 'text-gray-100';
+        label = `${formatCount(awaiting)} en attente de confirmation`;
     } else {
         // Shown only while the strip collapses
-        main = (
-            <span className="inline-flex items-center gap-1.5 text-emerald-300">
-                <Check size={14} aria-hidden="true" />
-                Envoyé
-            </span>
-        );
+        icon = <Check size={14} aria-hidden="true" />;
+        tone = 'text-emerald-300';
+        label = 'Envoyé';
     }
 
     return (
@@ -68,20 +62,26 @@ export function DrawActivity() {
             }
         >
             <div className="min-h-0 overflow-hidden">
-                <div className="mb-2 flex min-h-8 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-gray-700/70 px-2 pb-2 text-xs">
-                    {main}
-                    {awaiting > 0 && (sending > 0 || waitingFor !== null) && (
-                        <span className="text-gray-300">{formatCount(awaiting)} en attente de confirmation</span>
-                    )}
-                    {queued > 0 && (
-                        <button
-                            type="button"
-                            onClick={() => canvasCommands.cancelQueuedDraws()}
-                            className="rounded-md px-1.5 py-0.5 font-medium text-red-300 underline-offset-2 transition-colors hover:bg-red-500/15 hover:text-red-200 hover:underline"
-                        >
-                            Annuler la file
-                        </button>
-                    )}
+                <div className="mb-2 grid h-10 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-gray-700/70 px-2 pb-2 text-xs tabular-nums">
+                    <p className={`flex min-w-0 items-center gap-1.5 ${tone}`}>
+                        <span className="shrink-0">{icon}</span>
+                        <span className="truncate">
+                            {label}
+                            {detail && <span className="font-normal text-gray-300"> · {detail}</span>}
+                        </span>
+                    </p>
+                    <button
+                        type="button"
+                        onClick={() => canvasCommands.cancelQueuedDraws()}
+                        disabled={queued === 0}
+                        aria-hidden={queued === 0}
+                        className={
+                            'rounded-md px-1.5 py-0.5 font-medium whitespace-nowrap text-red-300 underline-offset-2 transition-colors hover:bg-red-500/15 hover:text-red-200 hover:underline ' +
+                            (queued === 0 ? 'invisible' : '')
+                        }
+                    >
+                        Annuler la file
+                    </button>
                 </div>
             </div>
         </div>
