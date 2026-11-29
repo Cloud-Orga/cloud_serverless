@@ -107,9 +107,18 @@ export interface DrawStats {
     failed: number;
     /** Accepted but never seen within the confirmation timeout, since start */
     unconfirmed: number;
-    /** True while the queue is paused (admin pause, 429 backoff, 401, offline) */
+    /** True while nothing can start: see waitingFor */
     paused: boolean;
+    /** Why nothing starts right now, null when sending normally (or nothing to send) */
+    waitingFor: DrawWait | null;
+    /** When sending resumes, ms since epoch; 0 when it depends on someone else (admin, network, login) */
+    resumeAt: number;
+    /** Pixels per minute allowed by the draw worker, Infinity when unlimited or unknown */
+    limit: number;
 }
+
+/** pause: admin pause / limit: per-minute budget used / busy: 503 or 429 backoff / session: logged out */
+export type DrawWait = 'pause' | 'limit' | 'busy' | 'offline' | 'session';
 
 // ---------------------------------------------------------------------------
 // UI

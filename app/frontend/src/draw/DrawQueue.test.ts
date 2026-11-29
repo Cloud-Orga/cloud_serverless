@@ -103,7 +103,7 @@ describe('enqueue', () => {
     });
 
     it('deduplicates within a batch: same color skipped, other color replaces in place', () => {
-        const q = make({ initialConcurrency: 1 });
+        const q = make({ concurrency: 1 });
         const r = q.enqueue([px(1, 0, 4), px(1, 0, 4), px(2, 0, 4), px(1, 0, 6)]);
         expect(r).toEqual({ queued: 3, skipped: 1, dropped: 0 });
         expect(q.pendingCount).toBe(2);
@@ -111,7 +111,7 @@ describe('enqueue', () => {
     });
 
     it('replaces a queued color in place, keeping its FIFO position', async () => {
-        const q = make({ initialConcurrency: 1 });
+        const q = make({ concurrency: 1 });
         q.enqueue([px(0), px(1), px(2)]);
         q.enqueue([px(1, 0, 9)]);
         for (let i = 0; i < 3; i++) {
@@ -122,7 +122,7 @@ describe('enqueue', () => {
     });
 
     it('keeps one follow-up per in-flight pixel and sends it after the confirmation', async () => {
-        const q = make({ initialConcurrency: 1 });
+        const q = make({ concurrency: 1 });
         q.enqueue([px(5, 5, 4)]);
         expect(q.enqueue([px(5, 5, 4)])).toEqual({ queued: 0, skipped: 1, dropped: 0 });
         expect(q.enqueue([px(5, 5, 6)])).toEqual({ queued: 1, skipped: 0, dropped: 0 });
@@ -144,7 +144,7 @@ describe('enqueue', () => {
     });
 
     it('drops the follow-up when the latest intent equals the color in flight', () => {
-        const q = make({ initialConcurrency: 1 });
+        const q = make({ concurrency: 1 });
         q.enqueue([px(5, 5, 4)]);
         q.enqueue([px(5, 5, 6)]);
         expect(q.stats().queued).toBe(1);
@@ -155,7 +155,7 @@ describe('enqueue', () => {
 
     it('skips no-ops only when nothing is pending for the pixel', () => {
         known.set(0, 4); // pixel (0,0) already black
-        const q = make({ initialConcurrency: 1 });
+        const q = make({ concurrency: 1 });
         expect(q.enqueue([px(0, 0, 4)])).toEqual({ queued: 0, skipped: 1, dropped: 0 });
         expect(transport.calls).toHaveLength(0);
 
@@ -166,14 +166,14 @@ describe('enqueue', () => {
 
     it('removes a queued entry when the new intent matches the current color', () => {
         known.set(1, 4);
-        const q = make({ initialConcurrency: 1 });
+        const q = make({ concurrency: 1 });
         q.enqueue([px(0), px(1, 0, 6)]);       // (1,0) red queued behind (0,0)
         q.enqueue([px(1, 0, 4)]);              // back to its current color: nothing to send
         expect(q.pendingCount).toBe(1);
     });
 
     it('drops pixels beyond maxQueue and reports it once', () => {
-        const q = make({ initialConcurrency: 1, maxQueue: 5 });
+        const q = make({ concurrency: 1, maxQueue: 5 });
         expect(q.enqueue(range(10))).toEqual({ queued: 5, skipped: 0, dropped: 5 });
         expect(q.enqueue([px(50), px(51)])).toEqual({ queued: 1, skipped: 0, dropped: 1 }); // one slot freed by the start
         const full = hooks.onError.mock.calls.filter((c) => c[0] === 'queue_full');
@@ -184,7 +184,7 @@ describe('enqueue', () => {
 
 describe('scheduler', () => {
     it('respects the concurrency window', async () => {
-        const q = make({ initialConcurrency: 3 });
+        const q = make({ concurrency: 3 });
         q.enqueue(range(10));
         expect(transport.open).toHaveLength(3);
         expect(q.stats()).toMatchObject({ queued: 7, inFlight: 3 });
@@ -196,7 +196,7 @@ describe('scheduler', () => {
     });
 
     it('sends in FIFO order', async () => {
-        const q = make({ initialConcurrency: 1 });
+        const q = make({ concurrency: 1 });
         q.enqueue([px(3), px(1)]);
         q.enqueue([px(2)]);
         for (let i = 0; i < 3; i++) {
@@ -207,65 +207,30 @@ describe('scheduler', () => {
         expect(q.stats()).toMatchObject({ awaiting: 3, queued: 0 });
     });
 
-    it('grows the window by one every 10 successes while there is a backlog, up to max', async () => {
-        const q = make({ initialConcurrency: 2, maxConcurrency: 4 });
-        q.enqueue(range(100));
-        for (let i = 0; i < 9; i++) {
-            transport.next(OK);
-            await flush();
-        }
-        expect(transport.open).toHaveLength(2);
-        transport.next(OK);
-        await flush();
-        expect(transport.open).toHaveLength(3);
-        for (let i = 0; i < 10; i++) {
-            transport.next(OK);
-            await flush();
-        }
-        expect(transport.open).toHaveLength(4);
-        for (let i = 0; i < 30; i++) {
-            transport.next(OK);
-            await flush();
-        }
-        expect(transport.open).toHaveLength(4);
-        expect(transport.maxOpen).toBe(4);
-    });
-
-    it('halves the window once per congestion episode and backs off', async () => {
-        const q = make({ initialConcurrency: 8 });
+    it('backs off once per congestion episode, keeping the same concurrency', async () => {
+        const q = make({ concurrency: 8 });
         q.enqueue(range(30));
         expect(transport.open).toHaveLength(8);
-        transport.next(E503);                 // 8 -> 4, pause 500 ms
+        transport.next(E503);                 // pause 500 ms
         await flush();
-        for (let i = 0; i < 3; i++) transport.next(E503); // same episode: no further halving
+        for (let i = 0; i < 3; i++) transport.next(E503); // same episode: no longer pause
         await flush();
         for (let i = 0; i < 4; i++) transport.next(OK);
         await flush();
         expect(transport.open).toHaveLength(0);
-        expect(q.stats().paused).toBe(true);
+        expect(q.stats()).toMatchObject({ paused: true, waitingFor: 'busy' });
         await vi.advanceTimersByTimeAsync(499);
         expect(transport.open).toHaveLength(0);
         await vi.advanceTimersByTimeAsync(1);
-        expect(transport.open).toHaveLength(4);
+        expect(transport.open).toHaveLength(8);
         expect(q.stats().paused).toBe(false);
         // The failed pixels are retried first
-        expect(transport.open.map((c) => c.req.x).sort((a, b) => a - b)).toEqual([0, 1, 2, 3]);
+        expect(transport.open.slice(0, 4).map((c) => c.req.x).sort((a, b) => a - b)).toEqual([0, 1, 2, 3]);
         expect(q.stats().failed).toBe(0);
     });
 
-    it('never goes below one request', async () => {
-        const q = make({ initialConcurrency: 1, maxAttempts: 10 });
-        q.enqueue(range(3));
-        transport.next(E503);
-        await vi.advanceTimersByTimeAsync(500);
-        expect(transport.open).toHaveLength(1);
-        transport.next(E503);
-        await vi.advanceTimersByTimeAsync(1000);
-        expect(transport.open).toHaveLength(1);
-    });
-
     it('retries a 503 with exponential backoff, then succeeds', async () => {
-        const q = make({ initialConcurrency: 1 });
+        const q = make({ concurrency: 1 });
         q.enqueue([px(7)]);
         transport.next(E503);
         await flush();
@@ -288,7 +253,7 @@ describe('scheduler', () => {
     });
 
     it('caps the backoff at 15 s', async () => {
-        const q = make({ initialConcurrency: 1, maxAttempts: 100 });
+        const q = make({ concurrency: 1, maxAttempts: 100 });
         q.enqueue([px(7)]);
         for (let i = 0; i < 8; i++) {
             transport.next(E503);
@@ -303,7 +268,7 @@ describe('scheduler', () => {
     });
 
     it('fails a pixel after maxAttempts retryable failures', async () => {
-        const q = make({ initialConcurrency: 1, maxAttempts: 3 });
+        const q = make({ concurrency: 1, maxAttempts: 3 });
         q.enqueue([px(7), px(8)]);
         for (let i = 0; i < 3; i++) {
             expect(transport.open[0].req.x).toBe(7);
@@ -318,7 +283,7 @@ describe('scheduler', () => {
     });
 
     it('drops a pixel on 400 and reports the server message, deduplicated', async () => {
-        const q = make({ initialConcurrency: 1 });
+        const q = make({ concurrency: 1 });
         q.enqueue(range(4));
         transport.next(err('bad_request', 400, 'couleur invalide'));
         await flush();
@@ -335,7 +300,7 @@ describe('scheduler', () => {
     });
 
     it('treats unknown 4xx as non-retryable', async () => {
-        const q = make({ initialConcurrency: 1 });
+        const q = make({ concurrency: 1 });
         q.enqueue(range(2));
         transport.next(err('unknown', 409, 'conflit (HTTP 409)'));
         await flush();
@@ -345,7 +310,7 @@ describe('scheduler', () => {
     });
 
     it('drops everything queued on 401 and reports it once', async () => {
-        const q = make({ initialConcurrency: 2 });
+        const q = make({ concurrency: 2 });
         q.enqueue(range(10));
         q.enqueue([px(0, 0, 6)]);             // follow-up on an in-flight pixel
         transport.next(err('unauthorized', 401, 'jeton invalide'));
@@ -366,7 +331,7 @@ describe('scheduler', () => {
     });
 
     it('a stale 401 (pixel already confirmed) still drops the queue and bumps the version', async () => {
-        const q = make({ initialConcurrency: 1 });
+        const q = make({ concurrency: 1 });
         q.enqueue(range(3));
         q.confirm([{ x: 0, y: 0, color: 4 }]);
         const v = q.version;
@@ -378,7 +343,7 @@ describe('scheduler', () => {
     });
 
     it('drops everything queued on 403 with kind forbidden', async () => {
-        const q = make({ initialConcurrency: 1 });
+        const q = make({ concurrency: 1 });
         q.enqueue(range(5));
         transport.next(err('forbidden', 403, 'PERMISSION_DENIED'));
         await flush();
@@ -386,42 +351,36 @@ describe('scheduler', () => {
         expect(hooks.onError).toHaveBeenCalledWith('forbidden', 'PERMISSION_DENIED', 'correlation id : cid-x');
     });
 
-    it('pauses on 429 for retryAfterMs (or 10 s, doubling), then ramps up from 1', async () => {
+    it('pauses on 429 for retryAfterMs (or 10 s, doubling) and keeps the pixel', async () => {
         // Long confirmation timeout: this test runs 30+ s of fake time without confirming
-        const q = make({ initialConcurrency: 3, maxConcurrency: 8, confirmTimeoutMs: 600_000 });
-        q.enqueue(range(50));
+        const q = make({ concurrency: 1, confirmTimeoutMs: 600_000 });
+        q.enqueue(range(3));
         transport.next(err('rate_limited', 429, 'trop de pixels', 2000));
         await flush();
-        transport.next(OK);
-        transport.next(OK);
-        await flush();
-        expect(q.stats().paused).toBe(true);
+        expect(q.stats()).toMatchObject({ paused: true, waitingFor: 'busy' });
         await vi.advanceTimersByTimeAsync(1999);
-        expect(transport.calls).toHaveLength(3);
+        expect(transport.calls).toHaveLength(1);
         await vi.advanceTimersByTimeAsync(1);
-        expect(transport.open).toHaveLength(1);      // concurrency 1 after a 429
         expect(transport.open[0].req.x).toBe(0);     // requeued at the front, no attempt consumed
 
         transport.next(err('rate_limited', 429, 'trop de pixels'));
-        await vi.advanceTimersByTimeAsync(9_999);
-        expect(transport.open).toHaveLength(0);
-        await vi.advanceTimersByTimeAsync(1);
-        transport.next(err('rate_limited', 429, 'trop de pixels'));
-        await vi.advanceTimersByTimeAsync(19_999);   // repeated 429 without success: 20 s
+        await vi.advanceTimersByTimeAsync(19_999);   // second 429 in a row, no Retry-After: 2 x 10 s
         expect(transport.open).toHaveLength(0);
         await vi.advanceTimersByTimeAsync(1);
         expect(transport.open).toHaveLength(1);
-        for (let i = 0; i < 10; i++) {
-            transport.next(OK);
-            await flush();
-        }
-        expect(transport.open).toHaveLength(2);      // additive increase again
+        transport.next(OK);
+        await flush();
+        transport.next(err('rate_limited', 429, 'trop de pixels'));
+        await vi.advanceTimersByTimeAsync(9_999);    // a success resets the doubling: 10 s
+        expect(transport.open).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(transport.open).toHaveLength(1);
         expect(q.stats().failed).toBe(0);
         expect(hooks.onError.mock.calls.every((c) => c[0] === 'rate_limited')).toBe(true);
     });
 
     it('holds the queue during an admin pause and sends it when the pause ends', () => {
-        const q = make({ initialConcurrency: 3 });
+        const q = make({ concurrency: 3 });
         q.setHeld(true);
         q.enqueue(range(2));
         expect(transport.calls).toHaveLength(0);
@@ -432,7 +391,7 @@ describe('scheduler', () => {
     });
 
     it('keeps a pixel refused with 423 and retries it after 10 s', async () => {
-        const q = make({ initialConcurrency: 1, confirmTimeoutMs: 600_000 });
+        const q = make({ concurrency: 1, confirmTimeoutMs: 600_000 });
         q.enqueue(range(2));
         transport.next(err('paused', 423, 'dessin en pause'));
         await flush();
@@ -446,7 +405,7 @@ describe('scheduler', () => {
     });
 
     it('resends a pixel refused with 423 as soon as the pause ends', async () => {
-        const q = make({ initialConcurrency: 1, confirmTimeoutMs: 600_000 });
+        const q = make({ concurrency: 1, confirmTimeoutMs: 600_000 });
         q.enqueue(range(1));
         transport.next(err('paused', 423, 'dessin en pause'));
         await flush();
@@ -457,7 +416,7 @@ describe('scheduler', () => {
     });
 
     it('stops waiting for pixels accepted before an admin clear', async () => {
-        const q = make({ initialConcurrency: 2 });
+        const q = make({ concurrency: 2 });
         q.enqueue(range(2));
         transport.next(OK);
         await flush();
@@ -468,7 +427,7 @@ describe('scheduler', () => {
     });
 
     it('spaces request starts by minIntervalMs', async () => {
-        const q = make({ initialConcurrency: 5, minIntervalMs: 100 });
+        const q = make({ concurrency: 5, minIntervalMs: 100 });
         q.enqueue(range(5));
         expect(transport.calls).toHaveLength(1);
         await vi.advanceTimersByTimeAsync(99);
@@ -507,7 +466,7 @@ describe('scheduler', () => {
 
 describe('confirm', () => {
     it('confirms an in-flight pixel before its 202 arrives', async () => {
-        const q = make({ initialConcurrency: 1 });
+        const q = make({ concurrency: 1 });
         q.enqueue([px(1), px(2)]);
         q.confirm([{ x: 1, y: 0, color: 4 }]);
         expect(q.stats()).toMatchObject({ confirmed: 1, inFlight: 0, awaiting: 0 });
@@ -540,7 +499,7 @@ describe('confirm', () => {
     });
 
     it('drops a queued pixel that already has the wanted color', async () => {
-        const q = make({ initialConcurrency: 1 });
+        const q = make({ concurrency: 1 });
         q.enqueue([px(1), px(2)]);
         q.confirm([{ x: 2, y: 0, color: 4 }]);
         expect(q.stats()).toMatchObject({ queued: 0, confirmed: 0 });
@@ -550,7 +509,7 @@ describe('confirm', () => {
     });
 
     it('turns accepted pixels never seen into one aggregated unconfirmed error', async () => {
-        const q = make({ initialConcurrency: 5, confirmTimeoutMs: 1000 });
+        const q = make({ concurrency: 5, confirmTimeoutMs: 1000 });
         q.enqueue(range(5));
         transport.next(OK);
         transport.next(OK);
@@ -573,7 +532,7 @@ describe('confirm', () => {
     });
 
     it('sends the follow-up when the confirmation times out', async () => {
-        const q = make({ initialConcurrency: 1, confirmTimeoutMs: 1000 });
+        const q = make({ concurrency: 1, confirmTimeoutMs: 1000 });
         q.enqueue([px(1)]);
         transport.next(OK);
         await flush();
@@ -618,7 +577,7 @@ describe('review fixes', () => {
     });
 
     it('treats 404 as a global stop: the rest of the queue is not sent', async () => {
-        const q = make({ initialConcurrency: 1 });
+        const q = make({ concurrency: 1 });
         q.enqueue(range(4));
         transport.next(err('unknown', 404, 'Not Found (HTTP 404)'));
         await flush();
@@ -630,7 +589,7 @@ describe('review fixes', () => {
 
 describe('lifecycle', () => {
     it('cancelQueued drops queued pixels and follow-ups, not in-flight ones', () => {
-        const q = make({ initialConcurrency: 1 });
+        const q = make({ concurrency: 1 });
         q.enqueue(range(5));
         q.enqueue([px(0, 0, 6)]);
         expect(q.cancelQueued()).toBe(5);
@@ -641,7 +600,7 @@ describe('lifecycle', () => {
     });
 
     it('dispose aborts requests, clears timers and silences hooks', async () => {
-        const q = make({ initialConcurrency: 2, confirmTimeoutMs: 1000 });
+        const q = make({ concurrency: 2, confirmTimeoutMs: 1000 });
         q.enqueue(range(4));
         transport.next(OK);
         await flush();
@@ -663,7 +622,7 @@ describe('lifecycle', () => {
     });
 
     it('coalesces onChange to once per microtask and bumps the version per change', async () => {
-        const q = make({ initialConcurrency: 1 });
+        const q = make({ concurrency: 1 });
         const v0 = q.version;
         q.enqueue([px(1)]);
         const v1 = q.version;
@@ -682,7 +641,7 @@ describe('lifecycle', () => {
     });
 
     it('handles 20k pending pixels', () => {
-        const q = make({ initialConcurrency: 1 });
+        const q = make({ concurrency: 1 });
         const reqs: DrawRequest[] = [];
         for (let i = 0; i < 20_000; i++) reqs.push(px(i % GRID_SIZE, Math.floor(i / GRID_SIZE), 1 + (i % 16)));
         expect(q.enqueue(reqs)).toEqual({ queued: 20_000, skipped: 0, dropped: 0 });
@@ -692,5 +651,62 @@ describe('lifecycle', () => {
         expect(n).toBe(20_000);
         expect(performance.now() - t).toBeLessThan(100);
         expect(q.stats()).toMatchObject({ queued: 19_999, inFlight: 1 });
+    });
+});
+
+describe('per-minute budget', () => {
+    const MINUTE = 60_000;
+    const start = Date.UTC(2026, 10, 29, 12, 0, 0);
+    const budget = (limit: number, counted = 0) => ({ limit: () => limit, counted: vi.fn(() => counted) });
+
+    beforeEach(() => vi.setSystemTime(start));
+
+    it('sends up to the limit, then waits for the next minute', async () => {
+        const q = make({ concurrency: 10, budget: budget(3) });
+        q.enqueue(range(5));
+        expect(transport.calls).toHaveLength(3);
+        expect(q.stats()).toMatchObject({ queued: 2, waitingFor: 'limit', resumeAt: start + MINUTE + 1_000, limit: 3 });
+        await vi.advanceTimersByTimeAsync(MINUTE + 999);
+        expect(transport.calls).toHaveLength(3);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(transport.calls).toHaveLength(5);
+        expect(q.stats().waitingFor).toBeNull();
+    });
+
+    it('counts what the worker already counted this minute', () => {
+        const b = budget(5, 4);
+        const q = make({ concurrency: 10, budget: b });
+        q.enqueue(range(3));
+        expect(transport.calls).toHaveLength(1);
+        expect(b.counted).toHaveBeenCalledWith(Math.floor(start / MINUTE));
+    });
+
+    it('frees the slot of a pixel once the worker counted it', async () => {
+        let counted = 0;
+        const q = make({ concurrency: 10, budget: { limit: () => 2, counted: () => counted } });
+        q.enqueue(range(3));
+        transport.next(OK);
+        await flush();
+        expect(transport.calls).toHaveLength(2);
+        // The worker counts pixel 0 and the listener confirms it: still 2 used this minute
+        counted = 1;
+        q.confirm([{ x: 0, y: 0, color: 4 }]);
+        q.budgetChanged();
+        expect(transport.calls).toHaveLength(2);
+    });
+
+    it('sends freely when the limit is unknown or unlimited', () => {
+        make({ concurrency: 10, budget: budget(Infinity) }).enqueue(range(8));
+        expect(transport.calls).toHaveLength(8);
+    });
+
+    it('resumes as soon as an admin raises the limit', () => {
+        let limit = 1;
+        const q = make({ concurrency: 10, budget: { limit: () => limit, counted: () => 0 } });
+        q.enqueue(range(3));
+        expect(transport.calls).toHaveLength(1);
+        limit = 10;
+        q.budgetChanged();
+        expect(transport.calls).toHaveLength(3);
     });
 });

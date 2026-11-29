@@ -73,7 +73,7 @@ export const useUIStore = create<UIState>((set, get) => ({
     placing: false,
 
     sync: { status: 'connecting', needed: 0, loading: 0, loaded: 0, live: 0, listeners: 0, docsRead: 0 },
-    draw: { queued: 0, inFlight: 0, awaiting: 0, confirmed: 0, failed: 0, unconfirmed: 0, paused: false },
+    draw: { queued: 0, inFlight: 0, awaiting: 0, confirmed: 0, failed: 0, unconfirmed: 0, paused: false, waitingFor: null, resumeAt: 0, limit: Infinity },
 
     toasts: [],
 
