@@ -85,3 +85,12 @@ func TestDrawDiscordRefuseEnPause(t *testing.T) {
 		t.Errorf("type=%d privé=%v contenu=%q", typ, ephemeral, content)
 	}
 }
+
+func TestAccuseAdminPrive(t *testing.T) {
+	if got := deferredReply("admin"); got["data"] == nil {
+		t.Errorf("l'accusé d'une commande admin doit être privé : %v", got)
+	}
+	if got := deferredReply("get"); got["data"] != nil {
+		t.Errorf("l'accusé de /get doit rester public : %v", got)
+	}
+}
