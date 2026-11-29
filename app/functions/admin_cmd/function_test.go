@@ -16,10 +16,31 @@ import (
 var publishedAt = time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 
 type fakeState struct {
-	paused    bool
-	pausedAt  time.Time
-	clearedAt time.Time
-	err       error
+	paused       bool
+	pausedAt     time.Time
+	clearedAt    time.Time
+	defaultLimit *int
+	userLimits   map[string]int
+	err          error
+}
+
+func (f *fakeState) SetDefaultLimit(_ context.Context, limit int, at time.Time) (bool, error) {
+	if f.err != nil {
+		return false, f.err
+	}
+	f.defaultLimit = &limit
+	return true, nil
+}
+
+func (f *fakeState) SetUserLimit(_ context.Context, user string, limit int, at time.Time) (bool, error) {
+	if f.err != nil {
+		return false, f.err
+	}
+	if f.userLimits == nil {
+		f.userLimits = map[string]int{}
+	}
+	f.userLimits[user] = limit
+	return true, nil
 }
 
 func (f *fakeState) SetCleared(_ context.Context, at time.Time) (bool, error) {
@@ -225,5 +246,45 @@ func TestClearRejoueeRedeclencheLeSnapshot(t *testing.T) {
 	msg, err := process(context.Background(), d, adminCmd("clear"), publishedAt)
 	if err != nil || msg != "Toile effacée." || snapshots != 1 {
 		t.Errorf("msg=%q err=%v snapshots=%d : une même commande rejouée doit refaire le snapshot", msg, err, snapshots)
+	}
+}
+
+func ratelimitCmd(options string) adminCommand {
+	cmd := adminCmd("ratelimit")
+	cmd.Options = json.RawMessage(`[{"name":"ratelimit","type":1,"options":` + options + `}]`)
+	return cmd
+}
+
+func TestRatelimitDUnUtilisateur(t *testing.T) {
+	state := &fakeState{}
+	msg, err := process(context.Background(), testDeps(state), ratelimitCmd(`[{"name":"limit","value":5},{"name":"user","value":"u7"}]`), publishedAt)
+	if err != nil || state.userLimits["u7"] != 5 || state.defaultLimit != nil || msg != "Limite de <@u7> : 5 pixels par minute. Prise en compte en moins de 10 secondes." {
+		t.Errorf("msg=%q err=%v state=%+v", msg, err, state)
+	}
+}
+
+func TestRatelimitGlobale(t *testing.T) {
+	state := &fakeState{}
+	msg, err := process(context.Background(), testDeps(state), ratelimitCmd(`[{"name":"limit","value":30}]`), publishedAt)
+	if err != nil || state.defaultLimit == nil || *state.defaultLimit != 30 || len(state.userLimits) != 0 || !strings.HasPrefix(msg, "Limite par défaut : 30") {
+		t.Errorf("msg=%q err=%v state=%+v", msg, err, state)
+	}
+}
+
+func TestRatelimitInvalide(t *testing.T) {
+	for _, opts := range []string{`[]`, `[{"name":"limit","value":-1}]`} {
+		state := &fakeState{}
+		msg, err := process(context.Background(), testDeps(state), ratelimitCmd(opts), publishedAt)
+		if err != nil || state.defaultLimit != nil || !strings.HasPrefix(msg, "Commande invalide") {
+			t.Errorf("%s : msg=%q err=%v", opts, msg, err)
+		}
+	}
+}
+
+func TestDescribeLimit(t *testing.T) {
+	for limit, want := range map[int]string{0: "dessin bloqué", 20: "20 pixels par minute", 20000: "illimitée"} {
+		if got := describeLimit(limit); got != want {
+			t.Errorf("describeLimit(%d) = %q, attendu %q", limit, got, want)
+		}
 	}
 }
