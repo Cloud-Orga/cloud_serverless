@@ -38,11 +38,13 @@ type adminCommand struct {
 
 type stateStore interface {
 	SetPaused(ctx context.Context, paused bool, at time.Time) (bool, error)
+	SetCleared(ctx context.Context, at time.Time) (bool, error)
 }
 
 type deps struct {
 	state      stateStore
 	reply      func(ctx context.Context, appID, token, content string) error
+	snapshot   func(ctx context.Context) error
 	adminRoles []string
 }
 
@@ -52,7 +54,7 @@ var buildDeps = func() (deps, error) {
 	if err != nil {
 		return deps{}, fmt.Errorf("client firestore: %w", err)
 	}
-	return deps{state: firestoreState{c}, reply: reply, adminRoles: adminRoles()}, nil
+	return deps{state: firestoreState{c}, reply: reply, snapshot: triggerSnapshot, adminRoles: adminRoles()}, nil
 }
 
 func init() {
@@ -134,6 +136,19 @@ func process(ctx context.Context, d deps, cmd adminCommand, at time.Time) (strin
 			return "Dessin en pause. `/admin resume` pour reprendre.", nil
 		}
 		return "Dessin repris.", nil
+	case "clear":
+		applied, err := d.state.SetCleared(ctx, at)
+		if err != nil {
+			return "", fmt.Errorf("clear: %w", err)
+		}
+		if !applied {
+			return "Commande ignorée : un effacement plus récent a déjà été appliqué.", nil
+		}
+		if err := d.snapshot(ctx); err != nil {
+			logger.Warn("snapshot non déclenché après l'effacement", "error", err.Error())
+			return "Toile effacée. L'image de /get sera vide au prochain snapshot (5 minutes au plus).", nil
+		}
+		return "Toile effacée.", nil
 	default:
 		return "Sous-commande inconnue : " + a.Name + ".", nil
 	}

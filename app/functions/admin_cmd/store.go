@@ -31,9 +31,18 @@ func (s firestoreState) ref() *firestore.DocumentRef {
 	return s.c.Collection("config").Doc("state")
 }
 
-// SetPaused n'écrit que si la commande est plus récente que la dernière pause ou reprise :
+// SetPaused et SetCleared n'écrivent que si la commande est plus récente que la précédente du même type :
 // Pub/Sub peut livrer un /admin pause réessayé après le /admin resume qui l'a suivi.
 func (s firestoreState) SetPaused(ctx context.Context, paused bool, at time.Time) (bool, error) {
+	return s.setIfNewer(ctx, "paused_at", at, map[string]any{"paused": paused, "paused_at": at})
+}
+
+// SetCleared enregistre l'heure de l'effacement : tout pixel plus ancien compte comme vide.
+func (s firestoreState) SetCleared(ctx context.Context, at time.Time) (bool, error) {
+	return s.setIfNewer(ctx, "cleared_at", at, map[string]any{"cleared_at": at})
+}
+
+func (s firestoreState) setIfNewer(ctx context.Context, field string, at time.Time, data map[string]any) (bool, error) {
 	applied := false
 	err := s.c.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
 		applied = false
@@ -43,13 +52,13 @@ func (s firestoreState) SetPaused(ctx context.Context, paused bool, at time.Time
 		}
 		var last any
 		if err == nil {
-			last = snap.Data()["paused_at"]
+			last = snap.Data()[field]
 		}
 		if !newerThan(at, last) {
 			return nil
 		}
 		applied = true
-		return tx.Set(s.ref(), map[string]any{"paused": paused, "paused_at": at}, firestore.MergeAll)
+		return tx.Set(s.ref(), data, firestore.MergeAll)
 	})
 	return applied, err
 }
