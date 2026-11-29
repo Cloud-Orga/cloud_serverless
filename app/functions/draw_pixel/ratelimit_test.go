@@ -53,6 +53,13 @@ func TestLaLimiteAppliqueeEstEnregistree(t *testing.T) {
 	}
 }
 
+func TestChampsEcritsPourLeFront(t *testing.T) {
+	got := rateState{Window: 7, Count: 3, Max: 5}.fields()
+	if got["window"] != int64(7) || got["count"] != 3 || got["max"] != 5 || len(got) != 3 {
+		t.Errorf("fields() = %v : le front lit window, count et max", got)
+	}
+}
+
 func TestLaMinuteSuivanteRepartDeZero(t *testing.T) {
 	var s rateState
 	feed(&s, 20, at(5), 20)
