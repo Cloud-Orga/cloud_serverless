@@ -129,6 +129,8 @@ export class DrawQueue {
     private backoffLevel = 0;
     private rateLimitLevel = 0;
     private pauseUntil = 0;
+    /** 423 retry: cleared as soon as config/state says the pause ended */
+    private pausedRetryUntil = 0;
     private lastStartAt = -Infinity;
     /** Set by 401/403: nothing starts until the next enqueue (the app logs the user out) */
     private halted = false;
@@ -303,6 +305,7 @@ export class DrawQueue {
     setHeld(held: boolean): void {
         if (this.disposed || this.held === held) return;
         this.held = held;
+        if (!held) this.pausedRetryUntil = 0;
         this.commit(false);
         this.pump();
     }
@@ -369,7 +372,7 @@ export class DrawQueue {
             failed: this.failed,
             unconfirmed: this.unconfirmed,
             // A halt only matters while something waits; afterwards the next drawing resumes
-            paused: (this.halted && this.entries.size > 0) || this.held || Date.now() < this.pauseUntil || isOffline(),
+            paused: (this.halted && this.entries.size > 0) || this.held || Date.now() < this.resumeAt() || isOffline(),
         };
     }
 
@@ -400,9 +403,10 @@ export class DrawQueue {
     private pump(): void {
         if (this.disposed) return;
         let now = Date.now();
-        if (now < this.pauseUntil) {
+        const resumeAt = this.resumeAt();
+        if (now < resumeAt) {
             // Armed even with an empty queue, so the end of the pause is notified (stats().paused)
-            this.armStart(this.pauseUntil, now);
+            this.armStart(resumeAt, now);
             return;
         }
         if (this.halted || this.held || isOffline()) return; // resumed by enqueue() / setHeld() / the 'online' event
@@ -415,6 +419,10 @@ export class DrawQueue {
             this.start(head, now);
             now = Date.now();
         }
+    }
+
+    private resumeAt(): number {
+        return Math.max(this.pauseUntil, this.pausedRetryUntil);
     }
 
     private armStart(at: number, now: number): void {
@@ -530,7 +538,7 @@ export class DrawQueue {
             // Normally held by config/state first; this covers a listener that is late or refused
             if (epoch === this.epoch) {
                 this.epoch++;
-                this.pauseUntil = Math.max(this.pauseUntil, now + PAUSED_RETRY_MS);
+                this.pausedRetryUntil = Math.max(this.pausedRetryUntil, now + PAUSED_RETRY_MS);
                 this.emitError(kind, message, detail);
             }
             if (e) this.requeueFront(e);

@@ -445,6 +445,17 @@ describe('scheduler', () => {
         expect(transport.calls[1].req.x).toBe(0);
     });
 
+    it('resends a pixel refused with 423 as soon as the pause ends', async () => {
+        const q = make({ initialConcurrency: 1, confirmTimeoutMs: 600_000 });
+        q.enqueue(range(1));
+        transport.next(err('paused', 423, 'dessin en pause'));
+        await flush();
+        q.setHeld(true);
+        q.setHeld(false);
+        expect(transport.calls).toHaveLength(2);
+        expect(q.stats().paused).toBe(false);
+    });
+
     it('spaces request starts by minIntervalMs', async () => {
         const q = make({ initialConcurrency: 5, minIntervalMs: 100 });
         q.enqueue(range(5));
