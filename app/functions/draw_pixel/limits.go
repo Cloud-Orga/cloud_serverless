@@ -31,9 +31,11 @@ var (
 	limitCache = map[string]limitEntry{}
 )
 
+// limitEntry garde la surcharge brute : la limite globale (config/state) s'applique à chaque appel,
+// sinon un changement de la limite globale attendrait aussi l'expiration de ce cache.
 type limitEntry struct {
-	limit   int
-	expires time.Time
+	override *int
+	expires  time.Time
 }
 
 // limitReader lit la surcharge d'un utilisateur : nil si le document ou le champ n'existent pas.
@@ -66,7 +68,7 @@ func userLimit(ctx context.Context, read limitReader, user string, def int) (int
 	limitMu.Lock()
 	if e, ok := limitCache[user]; ok && now.Before(e.expires) {
 		limitMu.Unlock()
-		return e.limit, nil
+		return resolveLimit(e.override, def), nil
 	}
 	limitMu.Unlock()
 
@@ -74,21 +76,21 @@ func userLimit(ctx context.Context, read limitReader, user string, def int) (int
 	if err != nil {
 		return 0, err
 	}
-	limit := def
-	if override != nil {
-		limit = *override
-	}
-	if limit < 0 {
-		limit = 0
-	}
 
 	limitMu.Lock()
 	if len(limitCache) >= maxLimitEntries {
 		limitCache = map[string]limitEntry{} // borne la mémoire : on repart de zéro
 	}
-	limitCache[user] = limitEntry{limit: limit, expires: now.Add(limitTTL)}
+	limitCache[user] = limitEntry{override: override, expires: now.Add(limitTTL)}
 	limitMu.Unlock()
-	return limit, nil
+	return resolveLimit(override, def), nil
+}
+
+func resolveLimit(override *int, def int) int {
+	if override != nil {
+		return max(*override, 0)
+	}
+	return max(def, 0)
 }
 
 // resetLimitCache vide le cache (tests).

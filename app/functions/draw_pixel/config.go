@@ -42,14 +42,21 @@ func readConfigFirestore(ctx context.Context) (serverConfig, error) {
 	if err != nil {
 		return serverConfig{}, err
 	}
-	data := snap.Data()
+	return parseConfig(snap.Data()), nil
+}
+
+func parseConfig(data map[string]any) serverConfig {
 	var cfg serverConfig
 	cfg.ClearedAt, _ = data["cleared_at"].(time.Time)
-	if n, ok := data["default_limit"].(int64); ok {
+	switch n := data["default_limit"].(type) {
+	case int64:
+		limit := int(n)
+		cfg.DefaultLimit = &limit
+	case float64: // écrit à la main dans la console Firestore
 		limit := int(n)
 		cfg.DefaultLimit = &limit
 	}
-	return cfg, nil
+	return cfg
 }
 
 // currentConfig renvoie une erreur si config/state est illisible : le message sera réessayé.
