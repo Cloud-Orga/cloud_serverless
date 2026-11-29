@@ -94,7 +94,8 @@ function waitMessage(waitingFor: DrawWait, limit: number, seconds: number): stri
         case 'pause':
             return 'Dessin en pause';
         case 'limit':
-            return limit === 0 ? 'Dessin bloqué par un administrateur' : `Limite de ${formatCount(limit)} pixels par minute · reprise${inSeconds}`;
+            if (limit === 0) return 'Dessin bloqué par un administrateur';
+            return `Limite de ${countLabel(limit, 'pixel')} par minute${seconds > 0 ? ` · reprise dans ${seconds} s` : ''}`;
         case 'busy':
             return `Serveur occupé · nouvel essai${inSeconds}`;
         case 'offline':
