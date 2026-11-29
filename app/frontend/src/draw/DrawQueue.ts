@@ -105,6 +105,11 @@ class EntryList {
     }
 }
 
+/** A request's place in the budget of each minute it may be counted in */
+interface Reservation {
+    readonly minutes: readonly number[];
+}
+
 /** Unix minutes a request sent at `now` may be counted in by the worker */
 const budgetMinutes = (now: number): number[] => {
     const before = Math.floor((now - BUDGET_MARGIN_MS) / MINUTE_MS);
@@ -152,8 +157,8 @@ export class DrawQueue {
     private halted = false;
     /** Admin pause seen through config/state: nothing starts until it ends */
     private held = false;
-    /** Per minute: own requests the worker's count has not shown yet, and the last count seen (see takeBudget) */
-    private readonly minutes = new Map<number, { pending: number; seen: number }>();
+    /** Per minute: own requests the worker's count has not shown yet (oldest first), and the last count seen */
+    private readonly minutes = new Map<number, { pending: Set<Reservation>; seen: number }>();
     /** The minute's budget is used: nothing starts before this time */
     private budgetUntil = 0;
     private startTimer: ReturnType<typeof setTimeout> | null = null;
@@ -488,24 +493,31 @@ export class DrawQueue {
         const budget = this.budget;
         const limit = budget?.limit() ?? Infinity;
         if (!budget || limit === Infinity) return this.setBudgetUntil(0);
+        // Every minute first: a count seen in one minute frees the request's other minute too
+        for (const minute of this.minutes.keys()) this.reconcile(minute, budget.counted(minute));
         let full = -1;
         for (const minute of budgetMinutes(now)) {
-            const counted = budget.counted(minute);
-            const used = counted + this.reconcile(minute, counted);
+            const used = budget.counted(minute) + (this.minutes.get(minute)?.pending.size ?? 0);
             if (used >= limit) full = Math.max(full, minute);
         }
         return this.setBudgetUntil(full < 0 ? 0 : (full + 1) * MINUTE_MS + BUDGET_MARGIN_MS);
     }
 
-    /** Our requests not yet in the worker's count: each increase of the count is taken as ours */
-    private reconcile(minute: number, counted: number): number {
+    /**
+     * Our requests not yet in the worker's count. Each increase of the count is taken as one of
+     * ours, oldest first, which then leaves every minute it was reserved in.
+     */
+    private reconcile(minute: number, counted: number): void {
         const m = this.minutes.get(minute);
-        if (!m) return 0;
-        if (counted > m.seen) {
-            m.pending = Math.max(0, m.pending - (counted - m.seen));
-            m.seen = counted;
+        if (!m) return;
+        for (; m.seen < counted; m.seen++) {
+            const oldest = m.pending.values().next();
+            if (oldest.done) {
+                m.seen = counted;
+                break;
+            }
+            this.releaseBudget(oldest.value);
         }
-        return m.pending;
     }
 
     private setBudgetUntil(at: number): number {
@@ -521,22 +533,22 @@ export class DrawQueue {
      * sent near a minute boundary may land on either side, so it counts in both. It stops counting
      * once the worker's count shows it, or when the server answered that it published nothing.
      */
-    private takeBudget(now: number): readonly number[] {
-        const minutes = budgetMinutes(now);
-        for (const minute of minutes) {
-            const m = this.minutes.get(minute);
-            if (m) m.pending++;
-            else this.minutes.set(minute, { pending: 1, seen: this.budget?.counted(minute) ?? 0 });
+    private takeBudget(now: number): Reservation {
+        const res: Reservation = { minutes: budgetMinutes(now) };
+        for (const minute of res.minutes) {
+            let m = this.minutes.get(minute);
+            if (!m) {
+                m = { pending: new Set(), seen: this.budget?.counted(minute) ?? 0 };
+                this.minutes.set(minute, m);
+            }
+            m.pending.add(res);
         }
-        for (const minute of this.minutes.keys()) if (minute < minutes[0] - 1) this.minutes.delete(minute);
-        return minutes;
+        for (const minute of this.minutes.keys()) if (minute < res.minutes[0] - 1) this.minutes.delete(minute);
+        return res;
     }
 
-    private releaseBudget(minutes: readonly number[]): void {
-        for (const minute of minutes) {
-            const m = this.minutes.get(minute);
-            if (m && m.pending > 0) m.pending--;
-        }
+    private releaseBudget(res: Reservation): void {
+        for (const minute of res.minutes) this.minutes.get(minute)?.pending.delete(res);
     }
 
     private resumeAt(): number {
@@ -566,7 +578,7 @@ export class DrawQueue {
         e.reqId = reqId;
         this.active++;
         this.lastStartAt = now;
-        const minutes = this.takeBudget(now);
+        const reservation = this.takeBudget(now);
         const ctrl = new AbortController();
         this.controllers.set(reqId, ctrl);
         const epoch = this.epoch;
@@ -578,20 +590,20 @@ export class DrawQueue {
             pending = Promise.reject(err);
         }
         pending.then(
-            (res) => this.onResult(e, reqId, epoch, minutes, res),
-            (err: unknown) => this.onResult(e, reqId, epoch, minutes, {
+            (res) => this.onResult(e, reqId, epoch, reservation, res),
+            (err: unknown) => this.onResult(e, reqId, epoch, reservation, {
                 ok: false, kind: 'network', status: 0, message: err instanceof Error ? err.message : String(err),
             }),
         );
         this.commit(true);
     }
 
-    private onResult(e: Entry, reqId: number, epoch: number, minutes: readonly number[], res: DrawResult): void {
+    private onResult(e: Entry, reqId: number, epoch: number, reservation: Reservation, res: DrawResult): void {
         if (this.disposed) return;
         this.active--;
         this.controllers.delete(reqId);
         // An HTTP error means the proxy published nothing; a network error may come after publishing
-        if (!res.ok && res.kind !== 'network') this.releaseBudget(minutes);
+        if (!res.ok && res.kind !== 'network') this.releaseBudget(reservation);
         const now = Date.now();
         // Stale: confirmed by the listener before the response, or superseded since
         const current = e.reqId === reqId && e.state === 'sending' && this.entries.get(e.key) === e;

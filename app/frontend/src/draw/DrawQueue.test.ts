@@ -722,6 +722,21 @@ describe('per-minute budget', () => {
         expect(q.stats().resumeAt).toBe(minuteStart + 2 * MINUTE + 2_000);
     });
 
+    it('frees both minutes of a boundary request once the worker counted it in one', async () => {
+        vi.setSystemTime(minuteStart + MINUTE - 1_000);
+        const first = Math.floor(minuteStart / MINUTE);
+        let counted = 0;
+        const q = make({ concurrency: 1, budget: { limit: () => 1, counted: (m: number) => (m === first ? counted : 0) } });
+        q.enqueue(range(2));
+        transport.next(OK);
+        await flush();
+        counted = 1;                                 // the worker counted it in the first minute
+        q.budgetChanged();
+        expect(q.stats().resumeAt).toBe(minuteStart + MINUTE + 2_000);
+        await vi.advanceTimersByTimeAsync(3_000);
+        expect(transport.calls).toHaveLength(2);     // the second minute was not held by it
+    });
+
     it('sends nothing while an admin blocks the user', () => {
         const q = make({ concurrency: 10, budget: budget(0) });
         q.enqueue(range(2));
