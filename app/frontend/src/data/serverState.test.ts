@@ -4,12 +4,12 @@ import { parseServerState } from './serverState';
 
 describe('parseServerState', () => {
     it('reads the paused flag and the last clear', () => {
-        expect(parseServerState({ paused: true, cleared_at: Timestamp.fromMillis(1234) })).toEqual({ paused: true, clearedAtMs: 1234 });
+        expect(parseServerState({ paused: true, cleared_at: Timestamp.fromMillis(1234), default_limit: 30 })).toEqual({ paused: true, clearedAtMs: 1234, defaultLimit: 30 });
     });
 
     it('falls back to the defaults for a missing or malformed document', () => {
-        expect(parseServerState(undefined)).toEqual({ paused: false, clearedAtMs: 0 });
-        expect(parseServerState({ paused: 'yes', cleared_at: 'hier' })).toEqual({ paused: false, clearedAtMs: 0 });
+        expect(parseServerState(undefined)).toEqual({ paused: false, clearedAtMs: 0, defaultLimit: null });
+        expect(parseServerState({ paused: 'yes', cleared_at: 'hier', default_limit: '30' })).toEqual({ paused: false, clearedAtMs: 0, defaultLimit: null });
     });
 });
 
@@ -28,7 +28,7 @@ describe('watchServerState', () => {
         const { watchServerState: watch } = await import('./serverState');
         const cb = vi.fn();
         watch(cb);
-        expect(cb).toHaveBeenCalledWith({ paused: false, clearedAtMs: 0 });
+        expect(cb).toHaveBeenCalledWith({ paused: false, clearedAtMs: 0, defaultLimit: null });
         vi.doUnmock('./firebase');
         vi.doUnmock('firebase/firestore');
     });
@@ -54,7 +54,7 @@ describe('watchServerState after a clear', () => {
         watch(cb);
         observer!.next({ data: () => ({ paused: true, cleared_at: Ts.fromMillis(42) }) });
         observer!.error({ code: 'unavailable' });
-        expect(cb).toHaveBeenLastCalledWith({ paused: false, clearedAtMs: 42 });
+        expect(cb).toHaveBeenLastCalledWith({ paused: false, clearedAtMs: 42, defaultLimit: null });
         vi.doUnmock('./firebase');
         vi.doUnmock('firebase/firestore');
     });

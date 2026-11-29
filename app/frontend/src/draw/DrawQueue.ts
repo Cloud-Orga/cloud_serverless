@@ -1,9 +1,10 @@
-// Client-side draw queue: one POST /draw per pixel, sent through an adaptive
-// concurrency window (AIMD), with retries, backoff and confirmation through the
-// Firestore listener (a 202 only means "accepted", the pixel is written later).
+// Client-side draw queue: one POST /draw per pixel with a fixed concurrency. It reacts
+// only to what the backend says: 202 (pending until the Firestore listener confirms
+// it), 503 (backoff), 423 (admin pause) and the per-minute budget the draw worker
+// enforces (ratelimits/{user}), so pixels wait instead of being dropped.
 import { GRID_SIZE, isInGrid } from '../config';
 import { isDrawableColor } from '../palette';
-import type { DrawErrorKind, DrawRequest, DrawResult, DrawStats, PendingPixel, PendingState, PixelUpdate } from '../types';
+import type { DrawErrorKind, DrawRequest, DrawResult, DrawStats, DrawWait, PendingPixel, PendingState, PixelUpdate } from '../types';
 import type { DrawTransport } from './drawClient';
 
 export type DrawQueueErrorKind = DrawErrorKind | 'unconfirmed' | 'queue_full';
@@ -17,9 +18,17 @@ export interface DrawQueueHooks {
     onError(kind: DrawQueueErrorKind, message: string, detail?: string): void;
 }
 
+/** Per-minute budget enforced by the draw worker (see RateBudget) */
+export interface SendBudget {
+    /** Pixels per minute, Infinity when unlimited or not known */
+    limit(): number;
+    /** Pixels the worker already counted in this minute (unix minutes) */
+    counted(minute: number): number;
+}
+
 export interface DrawQueueOptions {
-    initialConcurrency?: number; // 3
-    maxConcurrency?: number;     // 8
+    concurrency?: number;        // 6
+    budget?: SendBudget;
     maxAttempts?: number;        // 5 (retryable failures)
     maxQueue?: number;           // 20000 queued pixels
     confirmTimeoutMs?: number;   // 20000: accepted but not seen via the listener
@@ -27,7 +36,6 @@ export interface DrawQueueOptions {
     minIntervalMs?: number;      // 0: optional spacing between request starts (client-side rate limit)
 }
 
-const GROWTH_STREAK = 10;            // consecutive successes before +1 concurrency
 const BACKOFF_MAX_MS = 15_000;
 const RATE_LIMIT_DEFAULT_MS = 10_000;
 const RATE_LIMIT_MAX_MS = 120_000;
@@ -35,6 +43,8 @@ const PAUSED_RETRY_MS = 10_000;     // 423 without a config/state update (listen
 const ERROR_DEDUP_MS = 5_000;
 const SWEEP_GRANULARITY_MS = 250;    // batches confirmation timeouts that expire close together
 const UNCONFIRMED_COLLECT_MS = 1_000; // lets a burst of timeouts gather into one message
+const MINUTE_MS = 60_000;
+const BUDGET_MARGIN_MS = 2_000;      // client vs server clock skew allowed around minute boundaries
 
 interface Entry {
     readonly key: number;
@@ -95,6 +105,18 @@ class EntryList {
     }
 }
 
+/** A request's place in the budget of each minute it may be counted in */
+interface Reservation {
+    readonly minutes: readonly number[];
+}
+
+/** Unix minutes a request sent at `now` may be counted in by the worker */
+const budgetMinutes = (now: number): number[] => {
+    const before = Math.floor((now - BUDGET_MARGIN_MS) / MINUTE_MS);
+    const after = Math.floor((now + BUDGET_MARGIN_MS) / MINUTE_MS);
+    return before === after ? [before] : [before, after];
+};
+
 const jitter = (ms: number) => ms / 2 + Math.random() * (ms / 2); // "equal jitter": never 0, spreads clients
 
 const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -104,7 +126,8 @@ const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`;
 export class DrawQueue {
     private readonly transport: DrawTransport;
     private readonly hooks: DrawQueueHooks;
-    private readonly maxConcurrency: number;
+    private readonly concurrency: number;
+    private readonly budget: SendBudget | null;
     private readonly maxAttempts: number;
     private readonly maxQueue: number;
     private readonly confirmTimeoutMs: number;
@@ -119,11 +142,9 @@ export class DrawQueue {
     private sending = 0;
 
     // Scheduler
-    private concurrency: number;
     private active = 0;                       // requests in flight, stale ones included (they hold a slot)
     private readonly controllers = new Map<number, AbortController>();
     private nextReqId = 1;
-    private successStreak = 0;
     /** Bumped at each congestion reaction: failures of requests started before it don't react again */
     private epoch = 0;
     private backoffLevel = 0;
@@ -136,6 +157,10 @@ export class DrawQueue {
     private halted = false;
     /** Admin pause seen through config/state: nothing starts until it ends */
     private held = false;
+    /** Per minute: own requests the worker's count has not shown yet (oldest first), and the last count seen */
+    private readonly minutes = new Map<number, { pending: Set<Reservation>; seen: number }>();
+    /** The minute's budget is used: nothing starts before this time */
+    private budgetUntil = 0;
     private startTimer: ReturnType<typeof setTimeout> | null = null;
     private startTimerAt = Infinity;
 
@@ -167,8 +192,8 @@ export class DrawQueue {
     constructor(transport: DrawTransport, hooks: DrawQueueHooks, options: DrawQueueOptions = {}) {
         this.transport = transport;
         this.hooks = hooks;
-        this.maxConcurrency = Math.max(1, Math.floor(options.maxConcurrency ?? 8));
-        this.concurrency = Math.min(this.maxConcurrency, Math.max(1, Math.floor(options.initialConcurrency ?? 3)));
+        this.concurrency = Math.max(1, Math.floor(options.concurrency ?? 6));
+        this.budget = options.budget ?? null;
         this.maxAttempts = Math.max(1, Math.floor(options.maxAttempts ?? 5));
         this.maxQueue = Math.max(0, Math.floor(options.maxQueue ?? 20_000));
         this.confirmTimeoutMs = Math.max(0, options.confirmTimeoutMs ?? 20_000);
@@ -319,6 +344,13 @@ export class DrawQueue {
         }
     }
 
+    /** Called by the runtime when the worker's count or the limit changed */
+    budgetChanged(): void {
+        if (this.disposed) return;
+        this.commit(false);
+        this.pump();
+    }
+
     /** Called by the runtime with config/state.paused: queued pixels wait for the end of the pause */
     setHeld(held: boolean): void {
         if (this.disposed || this.held === held) return;
@@ -389,9 +421,23 @@ export class DrawQueue {
             confirmed: this.confirmed,
             failed: this.failed,
             unconfirmed: this.unconfirmed,
-            // A halt only matters while something waits; afterwards the next drawing resumes
-            paused: (this.halted && this.entries.size > 0) || this.held || Date.now() < this.resumeAt() || isOffline(),
+            ...this.waiting(),
+            limit: this.budget?.limit() ?? Infinity,
         };
+    }
+
+    /** Why nothing starts right now, most important reason first; only while something is pending */
+    private waiting(): Pick<DrawStats, 'paused' | 'waitingFor' | 'resumeAt'> {
+        const now = Date.now();
+        const wait = (waitingFor: DrawWait, resumeAt = 0) => ({ paused: true, waitingFor, resumeAt });
+        if (this.entries.size > 0) {
+            if (this.held || now < this.pausedRetryUntil) return wait('pause');
+            if (isOffline()) return wait('offline');
+            if (this.halted) return wait('session');
+            if (this.queuedCount() > 0 && now < this.budgetUntil) return wait('limit', this.budgetUntil);
+            if (this.queuedCount() > 0 && now < this.pauseUntil) return wait('busy', this.pauseUntil);
+        }
+        return { paused: false, waitingFor: null, resumeAt: 0 };
     }
 
     dispose(): void {
@@ -429,7 +475,7 @@ export class DrawQueue {
         }
         if (this.halted || this.held || isOffline()) return; // resumed by enqueue() / setHeld() / the 'online' event
         for (let head = this.queue.head; head && this.active < this.concurrency; head = this.queue.head) {
-            const at = this.lastStartAt + this.minIntervalMs;
+            const at = Math.max(this.lastStartAt + this.minIntervalMs, this.budgetResumeAt(now));
             if (now < at) {
                 this.armStart(at, now);
                 return;
@@ -437,6 +483,72 @@ export class DrawQueue {
             this.start(head, now);
             now = Date.now();
         }
+    }
+
+    /**
+     * 0 while the budget allows another request, else when the next minute starts. A minute's
+     * usage = the worker's count + our requests that count does not show yet.
+     */
+    private budgetResumeAt(now: number): number {
+        const budget = this.budget;
+        const limit = budget?.limit() ?? Infinity;
+        if (!budget || limit === Infinity) return this.setBudgetUntil(0);
+        // Every minute first: a count seen in one minute frees the request's other minute too
+        for (const minute of this.minutes.keys()) this.reconcile(minute, budget.counted(minute));
+        let full = -1;
+        for (const minute of budgetMinutes(now)) {
+            const used = budget.counted(minute) + (this.minutes.get(minute)?.pending.size ?? 0);
+            if (used >= limit) full = Math.max(full, minute);
+        }
+        return this.setBudgetUntil(full < 0 ? 0 : (full + 1) * MINUTE_MS + BUDGET_MARGIN_MS);
+    }
+
+    /**
+     * Our requests not yet in the worker's count. Each increase of the count is taken as one of
+     * ours, oldest first, which then leaves every minute it was reserved in.
+     */
+    private reconcile(minute: number, counted: number): void {
+        const m = this.minutes.get(minute);
+        if (!m) return;
+        for (; m.seen < counted; m.seen++) {
+            const oldest = m.pending.values().next();
+            if (oldest.done) {
+                m.seen = counted;
+                break;
+            }
+            this.releaseBudget(oldest.value);
+        }
+    }
+
+    private setBudgetUntil(at: number): number {
+        if (at !== this.budgetUntil) {
+            this.budgetUntil = at;
+            this.commit(false); // stats().waitingFor changed
+        }
+        return at;
+    }
+
+    /**
+     * The worker counts a pixel in the minute of its publish time, on the server clock: a request
+     * sent near a minute boundary may land on either side, so it counts in both. It stops counting
+     * once the worker's count shows it, or when the server answered that it published nothing.
+     */
+    private takeBudget(now: number): Reservation {
+        const res: Reservation = { minutes: budgetMinutes(now) };
+        for (const minute of res.minutes) {
+            let m = this.minutes.get(minute);
+            if (!m) {
+                m = { pending: new Set(), seen: this.budget?.counted(minute) ?? 0 };
+                this.minutes.set(minute, m);
+            }
+            m.pending.add(res);
+        }
+        for (const minute of this.minutes.keys()) if (minute < res.minutes[0] - 1) this.minutes.delete(minute);
+        return res;
+    }
+
+    private releaseBudget(res: Reservation): void {
+        for (const minute of res.minutes) this.minutes.get(minute)?.pending.delete(res);
     }
 
     private resumeAt(): number {
@@ -466,6 +578,7 @@ export class DrawQueue {
         e.reqId = reqId;
         this.active++;
         this.lastStartAt = now;
+        const reservation = this.takeBudget(now);
         const ctrl = new AbortController();
         this.controllers.set(reqId, ctrl);
         const epoch = this.epoch;
@@ -477,18 +590,20 @@ export class DrawQueue {
             pending = Promise.reject(err);
         }
         pending.then(
-            (res) => this.onResult(e, reqId, epoch, res),
-            (err: unknown) => this.onResult(e, reqId, epoch, {
+            (res) => this.onResult(e, reqId, epoch, reservation, res),
+            (err: unknown) => this.onResult(e, reqId, epoch, reservation, {
                 ok: false, kind: 'network', status: 0, message: err instanceof Error ? err.message : String(err),
             }),
         );
         this.commit(true);
     }
 
-    private onResult(e: Entry, reqId: number, epoch: number, res: DrawResult): void {
+    private onResult(e: Entry, reqId: number, epoch: number, reservation: Reservation, res: DrawResult): void {
         if (this.disposed) return;
         this.active--;
         this.controllers.delete(reqId);
+        // An HTTP error means the proxy published nothing; a network error may come after publishing
+        if (!res.ok && res.kind !== 'network') this.releaseBudget(reservation);
         const now = Date.now();
         // Stale: confirmed by the listener before the response, or superseded since
         const current = e.reqId === reqId && e.state === 'sending' && this.entries.get(e.key) === e;
@@ -501,11 +616,6 @@ export class DrawQueue {
             // Server health signals apply even to stale responses
             this.backoffLevel = 0;
             this.rateLimitLevel = 0;
-            // Only grow while there is a backlog: successes at low load say nothing about the limit
-            if (this.queue.size > 0 && ++this.successStreak >= GROWTH_STREAK) {
-                this.successStreak = 0;
-                if (this.concurrency < this.maxConcurrency) this.concurrency++;
-            }
             if (current) {
                 e.state = 'accepted';
                 e.deadline = now + this.confirmTimeoutMs;
@@ -513,7 +623,6 @@ export class DrawQueue {
                 this.armSweep(now);
             }
         } else {
-            this.successStreak = 0;
             this.handleFailure(current ? e : null, epoch, res, now);
         }
         // A stale failure can still change the pending set (401/403 drop everything queued)
@@ -569,7 +678,6 @@ export class DrawQueue {
                 this.rateLimitLevel++;
                 const wait = res.retryAfterMs ?? Math.min(RATE_LIMIT_DEFAULT_MS * 2 ** (this.rateLimitLevel - 1), RATE_LIMIT_MAX_MS);
                 this.pauseUntil = Math.max(this.pauseUntil, now + wait);
-                this.concurrency = 1;
                 this.emitError(kind, message, detail);
             }
             // Not the pixel's fault: retried without consuming an attempt
@@ -584,10 +692,8 @@ export class DrawQueue {
                 return;
             }
             if (epoch === this.epoch) {
-                // React once per congestion episode: requests already in flight at the time of
-                // the reaction would otherwise halve the window again for the same overload
+                // Back off once per congestion episode, not once per request already in flight
                 this.epoch++;
-                this.concurrency = Math.max(1, Math.floor(this.concurrency / 2));
                 const delay = jitter(Math.min(this.backoffBaseMs * 2 ** this.backoffLevel, BACKOFF_MAX_MS));
                 this.backoffLevel++;
                 this.pauseUntil = Math.max(this.pauseUntil, now + delay);

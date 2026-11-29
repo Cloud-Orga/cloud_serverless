@@ -7,12 +7,19 @@ export interface ServerState {
     paused: boolean;
     /** Last /admin clear (server ms), 0 = never: older pixels count as empty */
     clearedAtMs: number;
+    /** Global per-minute limit set by /admin ratelimit, null = the worker's default */
+    defaultLimit: number | null;
 }
 
-export const DEFAULT_SERVER_STATE: ServerState = { paused: false, clearedAtMs: 0 };
+export const DEFAULT_SERVER_STATE: ServerState = { paused: false, clearedAtMs: 0, defaultLimit: null };
 
 export function parseServerState(data: DocumentData | undefined): ServerState {
-    return { paused: data?.paused === true, clearedAtMs: timestampToMillis(data?.cleared_at) };
+    const limit: unknown = data?.default_limit;
+    return {
+        paused: data?.paused === true,
+        clearedAtMs: timestampToMillis(data?.cleared_at),
+        defaultLimit: typeof limit === 'number' && Number.isFinite(limit) ? limit : null,
+    };
 }
 
 /**
