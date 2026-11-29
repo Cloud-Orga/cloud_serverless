@@ -290,3 +290,14 @@ func TestSamplingRatio(t *testing.T) {
 		}
 	}
 }
+
+func TestResourceHasProjectID(t *testing.T) {
+	res := newResource(context.Background(), "mon-projet")
+	found := map[string]string{}
+	for _, kv := range res.Attributes() {
+		found[string(kv.Key)] = kv.Value.Emit()
+	}
+	if found["gcp.project_id"] != "mon-projet" || found["service.name"] == "" {
+		t.Fatalf("ressource incomplète : %v", found)
+	}
+}

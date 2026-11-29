@@ -82,14 +82,7 @@ func setupTelemetry(ctx context.Context) (shutdown func(context.Context) error) 
 	secure := credentials.NewTLS(&tls.Config{MinVersion: tls.VersionTLS12})
 	headers := map[string]string{"x-goog-user-project": project}
 
-	res, err := resource.New(ctx,
-		resource.WithDetectors(gcp.NewDetector()),
-		resource.WithTelemetrySDK(),
-		resource.WithAttributes(attribute.String("service.name", serviceName())),
-	)
-	if res == nil {
-		res = resource.Default() // détection partielle ou absente : on garde au moins les attributs de base
-	}
+	res := newResource(ctx, project)
 
 	traceExp, err := otlptracegrpc.New(ctx,
 		otlptracegrpc.WithEndpoint(endpoint), otlptracegrpc.WithTLSCredentials(secure),
@@ -155,4 +148,19 @@ func init() {
 		defer cancel()
 		_ = shutdown(ctx)
 	}()
+}
+
+// newResource décrit le service qui émet. gcp.project_id est EXIGÉ par telemetry.googleapis.com (sans lui, chaque
+// envoi est refusé : « Resource is missing required attribute gcp.project_id ») et le détecteur GCP ne le pose pas.
+func newResource(ctx context.Context, project string) *resource.Resource {
+	attrs := resource.WithAttributes(
+		attribute.String("service.name", serviceName()),
+		attribute.String("gcp.project_id", project),
+	)
+	res, err := resource.New(ctx, resource.WithDetectors(gcp.NewDetector()), resource.WithTelemetrySDK(), attrs)
+	if res == nil || err != nil && res.Len() == 0 {
+		// détection absente : on garde au moins les attributs obligatoires
+		res, _ = resource.New(ctx, resource.WithTelemetrySDK(), attrs)
+	}
+	return res
 }
