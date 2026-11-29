@@ -31,6 +31,7 @@ const GROWTH_STREAK = 10;            // consecutive successes before +1 concurre
 const BACKOFF_MAX_MS = 15_000;
 const RATE_LIMIT_DEFAULT_MS = 10_000;
 const RATE_LIMIT_MAX_MS = 120_000;
+const PAUSED_RETRY_MS = 10_000;     // 423 without a config/state update (listener refused, slow)
 const ERROR_DEDUP_MS = 5_000;
 const SWEEP_GRANULARITY_MS = 250;    // batches confirmation timeouts that expire close together
 const UNCONFIRMED_COLLECT_MS = 1_000; // lets a burst of timeouts gather into one message
@@ -128,9 +129,13 @@ export class DrawQueue {
     private backoffLevel = 0;
     private rateLimitLevel = 0;
     private pauseUntil = 0;
+    /** 423 retry: cleared as soon as config/state says the pause ended */
+    private pausedRetryUntil = 0;
     private lastStartAt = -Infinity;
     /** Set by 401/403: nothing starts until the next enqueue (the app logs the user out) */
     private halted = false;
+    /** Admin pause seen through config/state: nothing starts until it ends */
+    private held = false;
     private startTimer: ReturnType<typeof setTimeout> | null = null;
     private startTimerAt = Infinity;
 
@@ -296,6 +301,15 @@ export class DrawQueue {
         }
     }
 
+    /** Called by the runtime with config/state.paused: queued pixels wait for the end of the pause */
+    setHeld(held: boolean): void {
+        if (this.disposed || this.held === held) return;
+        this.held = held;
+        if (!held) this.pausedRetryUntil = 0;
+        this.commit(false);
+        this.pump();
+    }
+
     /** Called by the runtime with the sync status: true while live updates cannot arrive */
     setConfirmationsPaused(paused: boolean): void {
         if (this.disposed || this.confirmPausedBySync === paused) return;
@@ -358,7 +372,7 @@ export class DrawQueue {
             failed: this.failed,
             unconfirmed: this.unconfirmed,
             // A halt only matters while something waits; afterwards the next drawing resumes
-            paused: (this.halted && this.entries.size > 0) || Date.now() < this.pauseUntil || isOffline(),
+            paused: (this.halted && this.entries.size > 0) || this.held || Date.now() < this.resumeAt() || isOffline(),
         };
     }
 
@@ -389,12 +403,13 @@ export class DrawQueue {
     private pump(): void {
         if (this.disposed) return;
         let now = Date.now();
-        if (now < this.pauseUntil) {
+        const resumeAt = this.resumeAt();
+        if (now < resumeAt) {
             // Armed even with an empty queue, so the end of the pause is notified (stats().paused)
-            this.armStart(this.pauseUntil, now);
+            this.armStart(resumeAt, now);
             return;
         }
-        if (this.halted || isOffline()) return; // resumed by enqueue() / the 'online' event
+        if (this.halted || this.held || isOffline()) return; // resumed by enqueue() / setHeld() / the 'online' event
         for (let head = this.queue.head; head && this.active < this.concurrency; head = this.queue.head) {
             const at = this.lastStartAt + this.minIntervalMs;
             if (now < at) {
@@ -404,6 +419,10 @@ export class DrawQueue {
             this.start(head, now);
             now = Date.now();
         }
+    }
+
+    private resumeAt(): number {
+        return Math.max(this.pauseUntil, this.pausedRetryUntil);
     }
 
     private armStart(at: number, now: number): void {
@@ -487,11 +506,10 @@ export class DrawQueue {
     private handleFailure(e: Entry | null, epoch: number, res: Extract<DrawResult, { ok: false }>, now: number): void {
         const { kind, message } = res;
         const detail = res.correlationId ? `correlation id : ${res.correlationId}` : undefined;
-        // 423 is how a future backend may reject draws while the canvas is paused; 404/405/415
-        // mean a misrouted or misconfigured gateway. All are global, like 401/403: sending the
-        // rest of the queue would fail the same way.
+        // 404/405/415 mean a misrouted or misconfigured gateway. All are global, like 401/403:
+        // sending the rest of the queue would fail the same way.
         const global = kind === 'unauthorized' || kind === 'forbidden' ||
-            res.status === 423 || res.status === 404 || res.status === 405 || res.status === 415;
+            res.status === 404 || res.status === 405 || res.status === 415;
 
         if (global) {
             const dropped = this.dropAllQueued();
@@ -513,6 +531,17 @@ export class DrawQueue {
                 this.failed++;
                 this.settle(e);
             }
+            return;
+        }
+
+        if (kind === 'paused') {
+            // Normally held by config/state first; this covers a listener that is late or refused
+            if (epoch === this.epoch) {
+                this.epoch++;
+                this.pausedRetryUntil = Math.max(this.pausedRetryUntil, now + PAUSED_RETRY_MS);
+                this.emitError(kind, message, detail);
+            }
+            if (e) this.requeueFront(e);
             return;
         }
 

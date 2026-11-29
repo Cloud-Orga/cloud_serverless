@@ -43,3 +43,9 @@ variable "rate_limit_per_minute" {
     error_message = "rate_limit_per_minute doit être un entier positif ou nul."
   }
 }
+
+variable "admin_role_ids" {
+  description = "Identifiants des rôles Discord autorisés à lancer /admin. Vide = personne n'est admin."
+  type        = list(string)
+  default     = []
+}

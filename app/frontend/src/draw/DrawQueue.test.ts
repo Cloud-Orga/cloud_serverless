@@ -420,6 +420,42 @@ describe('scheduler', () => {
         expect(hooks.onError.mock.calls.every((c) => c[0] === 'rate_limited')).toBe(true);
     });
 
+    it('holds the queue during an admin pause and sends it when the pause ends', () => {
+        const q = make({ initialConcurrency: 3 });
+        q.setHeld(true);
+        q.enqueue(range(2));
+        expect(transport.calls).toHaveLength(0);
+        expect(q.stats()).toMatchObject({ queued: 2, paused: true });
+        q.setHeld(false);
+        expect(transport.calls).toHaveLength(2);
+        expect(q.stats().paused).toBe(false);
+    });
+
+    it('keeps a pixel refused with 423 and retries it after 10 s', async () => {
+        const q = make({ initialConcurrency: 1, confirmTimeoutMs: 600_000 });
+        q.enqueue(range(2));
+        transport.next(err('paused', 423, 'dessin en pause'));
+        await flush();
+        expect(q.stats()).toMatchObject({ queued: 2, failed: 0, paused: true });
+        expect(hooks.onError).toHaveBeenCalledWith('paused', 'dessin en pause', expect.anything());
+        await vi.advanceTimersByTimeAsync(9_999);
+        expect(transport.calls).toHaveLength(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(transport.calls).toHaveLength(2);
+        expect(transport.calls[1].req.x).toBe(0);
+    });
+
+    it('resends a pixel refused with 423 as soon as the pause ends', async () => {
+        const q = make({ initialConcurrency: 1, confirmTimeoutMs: 600_000 });
+        q.enqueue(range(1));
+        transport.next(err('paused', 423, 'dessin en pause'));
+        await flush();
+        q.setHeld(true);
+        q.setHeld(false);
+        expect(transport.calls).toHaveLength(2);
+        expect(q.stats().paused).toBe(false);
+    });
+
     it('spaces request starts by minIntervalMs', async () => {
         const q = make({ initialConcurrency: 5, minIntervalMs: 100 });
         q.enqueue(range(5));

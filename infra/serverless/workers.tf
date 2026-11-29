@@ -76,11 +76,19 @@ module "admin_cmd" {
   source_bucket = google_storage_bucket.functions_src.name
 
   env = {
-    GCP_PROJECT = var.project_id
+    GCP_PROJECT    = var.project_id
+    ADMIN_ROLE_IDS = join(",", var.admin_role_ids)
   }
 
   wait_for   = values(google_project_service.apis)
   depends_on = [google_firestore_database.main]
+}
+
+# admin-cmd écrit config/state (pause)
+resource "google_project_iam_member" "admin_cmd_datastore" {
+  project = var.project_id
+  role    = "roles/datastore.user"
+  member  = module.admin_cmd.service_account_member
 }
 
 resource "google_cloud_run_v2_service_iam_member" "push_invokes_admin_cmd" {

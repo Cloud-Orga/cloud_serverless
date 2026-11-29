@@ -74,6 +74,7 @@ export type DrawErrorKind =
     | 'unauthorized'  // 401: missing or rejected Discord token -> log in again
     | 'forbidden'     // 403: API key / CORS refused by the gateway
     | 'rate_limited'  // 429: slow down (retryAfterMs when known)
+    | 'paused'        // 423: an admin paused drawing, retried after a delay
     | 'unavailable'   // 503 / 5xx: transient, retried
     | 'network'       // fetch failed (offline, CORS, DNS)
     | 'unknown';
@@ -106,7 +107,7 @@ export interface DrawStats {
     failed: number;
     /** Accepted but never seen within the confirmation timeout, since start */
     unconfirmed: number;
-    /** True while the queue is paused (429 backoff, 401, offline) */
+    /** True while the queue is paused (admin pause, 429 backoff, 401, offline) */
     paused: boolean;
 }
 

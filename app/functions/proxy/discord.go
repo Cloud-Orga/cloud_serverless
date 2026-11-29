@@ -143,6 +143,14 @@ func discordReply(w http.ResponseWriter, content string, ephemeral bool) {
 	writeJSON(w, http.StatusOK, map[string]any{"type": 4, "data": data})
 }
 
+// deferredReply : accusé différé (type 5). Les réponses aux commandes admin ne sont visibles que de leur auteur.
+func deferredReply(command string) map[string]any {
+	if command == "admin" {
+		return map[string]any{"type": 5, "data": map[string]int{"flags": 64}}
+	}
+	return map[string]any{"type": 5}
+}
+
 // handleDiscordDraw valide /draw, publie le même drawEvent que le chemin web, et répond directement.
 func handleDiscordDraw(w http.ResponseWriter, r *http.Request, it interaction, correlationID string) {
 	req, err := drawFromOptions(it.Data.Options)
@@ -155,6 +163,16 @@ func handleDiscordDraw(w http.ResponseWriter, r *http.Request, it interaction, c
 	if msg != "" {
 		logger.Warn("draw refusé", "correlation_id", correlationID, "user_id", it.userID(), "reason", msg)
 		discordReply(w, msg, true)
+		return
+	}
+	paused, err := isPaused(r.Context())
+	if err != nil {
+		discordReply(w, "Impossible d'envoyer le pixel, réessayez.", true)
+		return
+	}
+	if paused {
+		logger.Info("draw refusé : pause", "correlation_id", correlationID, "user_id", it.userID())
+		discordReply(w, "Le dessin est en pause.", true)
 		return
 	}
 
@@ -257,7 +275,7 @@ func handleDiscord(w http.ResponseWriter, r *http.Request) {
 		}
 
 		logger.Info("discord.command accepté", "correlation_id", correlationID, "event_id", eventID, "command", cmd.Command, "user_id", cmd.UserID)
-		writeJSON(w, http.StatusOK, map[string]int{"type": 5})
+		writeJSON(w, http.StatusOK, deferredReply(cmd.Command))
 	default:
 		logger.Warn("type d'interaction non géré", "correlation_id", correlationID, "type", it.Type)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "type non géré", "correlation_id": correlationID})
