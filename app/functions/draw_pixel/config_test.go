@@ -73,3 +73,17 @@ func TestPixelPublieALHeureDeLEffacementIgnore(t *testing.T) {
 		t.Errorf("statut=%d écritures=%d, attendu ignoré (comme les lecteurs, qui filtrent updated_at > cleared_at)", rec.Code, saved.calls)
 	}
 }
+
+func TestLimiteGlobale(t *testing.T) {
+	t.Setenv("RATE_LIMIT_PER_MINUTE", "20")
+	if got := defaultLimit(serverConfig{}); got != 20 {
+		t.Errorf("sans limite globale : %d, attendu RATE_LIMIT_PER_MINUTE (20)", got)
+	}
+	thirty, negative := 30, -5
+	if got := defaultLimit(serverConfig{DefaultLimit: &thirty}); got != 30 {
+		t.Errorf("limite globale 30 : %d", got)
+	}
+	if got := defaultLimit(serverConfig{DefaultLimit: &negative}); got != 0 {
+		t.Errorf("limite globale négative : %d, attendu 0", got)
+	}
+}
