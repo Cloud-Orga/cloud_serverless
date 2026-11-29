@@ -18,8 +18,8 @@ function ColorDot({ colorId, className = '' }: { colorId: number; className?: st
 
 /** Select tool: usage hint, "Placer un pixel", then Annuler / Valider while placing */
 export function SelectActions() {
-    const { hasSelection, placing, colorId } = useUIStore(
-        useShallow((s) => ({ hasSelection: s.selected !== null, placing: s.placing, colorId: s.colorId })),
+    const { hasSelection, placing, colorId, paused } = useUIStore(
+        useShallow((s) => ({ hasSelection: s.selected !== null, placing: s.placing, colorId: s.colorId, paused: s.paused })),
     );
     const startPlacing = useUIStore((s) => s.startPlacing);
     const cancelPlacing = useUIStore((s) => s.cancelPlacing);
@@ -50,7 +50,14 @@ export function SelectActions() {
 
     if (!placing) {
         return (
-            <button ref={primaryRef} type="button" onClick={() => { handOff.current = true; startPlacing(); }} className={primaryButton}>
+            <button
+                ref={primaryRef}
+                type="button"
+                disabled={paused}
+                title={paused ? 'Dessin en pause' : undefined}
+                onClick={() => { handOff.current = true; startPlacing(); }}
+                className={`${primaryButton} disabled:cursor-not-allowed disabled:opacity-50`}
+            >
                 <ColorDot colorId={colorId} />
                 Placer un pixel
             </button>

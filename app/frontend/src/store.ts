@@ -28,6 +28,9 @@ export interface UIState {
 
     toasts: Toast[];
 
+    /** Drawing paused by an admin (config/state) */
+    paused: boolean;
+
     /** Screen space covered by the floating panels (CSS px): fly-to targets are centered between them */
     viewInsets: { top: number; bottom: number };
 
@@ -46,6 +49,7 @@ export interface UIState {
     pushToast: (kind: ToastKind, message: string, opts?: { detail?: string; key?: string }) => number;
     dismissToast: (id: number) => void;
     setViewInsets: (top: number, bottom: number) => void;
+    setPaused: (paused: boolean) => void;
 }
 
 let nextToastId = 1;
@@ -71,6 +75,7 @@ export const useUIStore = create<UIState>((set, get) => ({
     toasts: [],
 
     viewInsets: { top: 0, bottom: 0 },
+    paused: false,
 
     setHover: (p) => {
         const cur = get().hover;
@@ -114,6 +119,11 @@ export const useUIStore = create<UIState>((set, get) => ({
         return id;
     },
     dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+    setPaused: (paused) => {
+        if (get().paused === paused) return;
+        // A pause ends the single-pixel placement in progress
+        set(paused ? { paused, placing: false } : { paused });
+    },
     setViewInsets: (top, bottom) => {
         const cur = get().viewInsets;
         top = Math.max(0, Math.round(top));

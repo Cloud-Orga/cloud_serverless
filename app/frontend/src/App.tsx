@@ -3,6 +3,7 @@ import { Toolbar } from './components/Toolbar';
 import { MapCard } from './components/MapCard';
 import { Toasts } from './components/Toasts';
 import { EnvBanner } from './components/EnvBanner';
+import { PauseBanner } from './components/PauseBanner';
 import { AuthGate } from './components/auth/AuthGate';
 import { ProfileButton } from './components/auth/ProfileButton';
 import { useShortcuts } from './hooks/useShortcuts';
@@ -49,6 +50,7 @@ function Shell() {
 
             <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col gap-2 p-3 sm:p-4">
                 <EnvBanner missing={MISSING_ENV} />
+                <PauseBanner />
                 <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 lg:grid-cols-[auto_minmax(0,1fr)_auto]">
                     <div ref={topRef} className="flex min-w-0 flex-col items-start">
                         <MapCard compact={short} />

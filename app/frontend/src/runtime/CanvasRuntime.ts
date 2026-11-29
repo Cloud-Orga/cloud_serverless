@@ -4,6 +4,7 @@ import { CHUNK_SIZE, ENV, GRID_SIZE, isInGrid } from '../config';
 import { ChunkSync } from '../data/ChunkSync';
 import { FirestorePixelSource } from '../data/FirestorePixelSource';
 import { getDb } from '../data/firebase';
+import { watchServerState } from '../data/serverState';
 import { DrawClient } from '../draw/drawClient';
 import { DrawQueue } from '../draw/DrawQueue';
 import { WebGLEngine } from '../engine';
@@ -22,6 +23,7 @@ export class CanvasRuntime {
     private sync: ChunkSync | null = null;
     private queue: DrawQueue;
     private unsubStore: () => void;
+    private unsubServer: () => void;
     private urlTimer = 0;
     private destroyed = false;
 
@@ -90,6 +92,14 @@ export class CanvasRuntime {
             store().pushToast('error', 'Lecture de la toile impossible', { detail: message, key: 'sync-init' });
         }
 
+        // --- Admin state (config/state) ---
+        this.unsubServer = watchServerState((state) => {
+            if (this.destroyed) return;
+            store().setPaused(state.paused);
+            this.queue.setHeld(state.paused);
+            this.engine.setDrawingEnabled(!state.paused);
+        });
+
         // --- UI store -> engine ---
         const applyState = () => {
             const s = store();
@@ -142,6 +152,7 @@ export class CanvasRuntime {
         registerCanvasCommands(null);
         clearTimeout(this.urlTimer);
         this.unsubStore();
+        this.unsubServer();
         this.sync?.dispose();
         this.queue.dispose();
         this.engine.destroy();
@@ -176,7 +187,7 @@ export class CanvasRuntime {
 
     private placeSelected() {
         const s = useUIStore.getState();
-        if (!s.selected || !s.placing) return;
+        if (!s.selected || !s.placing || s.paused) return;
         const { x, y } = s.selected;
         const res = this.queue.enqueue([{ x, y, color: s.colorId }]);
         if (res.queued === 0 && res.skipped > 0) {
@@ -198,6 +209,9 @@ export class CanvasRuntime {
                 return;
             case 'bad_request':
                 toast('warning', 'Pixel refusé', { detail: message, key: 'draw-bad' });
+                return;
+            case 'paused':
+                toast('warning', 'Le dessin est en pause', { detail: 'Vos pixels partiront à la reprise.', key: 'draw-paused' });
                 return;
             case 'rate_limited':
                 toast('warning', 'Trop de pixels d’un coup, envoi ralenti', { detail: message, key: 'draw-rate' });
