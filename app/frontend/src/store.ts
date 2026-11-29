@@ -104,7 +104,8 @@ export const useUIStore = create<UIState>((set, get) => ({
     },
     clearSelection: () => set({ selected: null, placing: false }),
     startPlacing: () => {
-        if (get().selected) set({ placing: true });
+        const s = get();
+        if (s.selected && !s.paused) set({ placing: true });
     },
     cancelPlacing: () => set({ placing: false }),
     setSync: (sync) => set({ sync }),
