@@ -111,6 +111,17 @@ module "get_pixel" {
   depends_on = [google_firestore_database.main]
 }
 
+# Les proxys lisent config/state pour refuser les dessins pendant une pause
+resource "google_project_iam_member" "proxy_datastore" {
+  for_each = {
+    proxy         = module.proxy.service_account_member
+    discord_proxy = module.discord_proxy.service_account_member
+  }
+  project = var.project_id
+  role    = "roles/datastore.viewer"
+  member  = each.value
+}
+
 # Lecture seule : cette fonction ne peut rien écrire dans Firestore
 resource "google_project_iam_member" "get_pixel_datastore" {
   project = var.project_id
