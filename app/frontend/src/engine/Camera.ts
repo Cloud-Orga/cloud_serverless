@@ -12,8 +12,9 @@ export interface PixelBounds {
 }
 
 // Camera in world pixels. `zoom` is CSS pixels per world pixel.
-// The camera is always clamped so the view never leaves the grid; when the
-// whole grid fits on an axis, it is centered on that axis instead.
+// The center may go past the grid until an edge reaches the middle of the screen, so
+// corners can be brought away from the panels; that margin shrinks as the grid comes
+// into view, and when the whole grid fits on an axis it is centered on that axis.
 export class Camera {
     public x = GRID_SIZE / 2;
     public y = GRID_SIZE / 2;
@@ -162,7 +163,10 @@ export class Camera {
     private clampAxis(pos: number, viewport: number, zoom: number) {
         const half = viewport / zoom / 2;
         if (half * 2 >= GRID_SIZE) return GRID_SIZE / 2;
-        return Math.max(half, Math.min(pos, GRID_SIZE - half));
+        // Up to half a screen past the edge, never more than what keeps the clamp continuous
+        // down to the zoom where the grid fits (there the margin is 0)
+        const margin = Math.min(half, GRID_SIZE / 2 - half);
+        return Math.max(half - margin, Math.min(pos, GRID_SIZE - half + margin));
     }
 
     private clamp() {
