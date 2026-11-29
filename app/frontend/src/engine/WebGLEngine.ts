@@ -514,7 +514,7 @@ export class WebGLEngine {
     }
 
     private stroke(sx: number, sy: number, start: boolean) {
-        if (this.tool !== 'brush') return;
+        if (this.tool !== 'brush' || !this.drawingEnabled) return;
         const world = this.camera.screenToWorld(sx, sy);
         const p = { x: Math.floor(world.x), y: Math.floor(world.y) };
         const from = start ? null : this.strokeLast;
