@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useUIStore } from '../../store';
 import { canvasCommands } from '../../runtime/bridge';
 import { colorHex, colorLabel } from '../../palette';
+import { PAUSE_BANNER_ID } from '../ui/ids';
 import { kbd, primaryButton, secondaryButton, swatchEdge } from '../ui/styles';
 
 function ColorDot({ colorId, className = '' }: { colorId: number; className?: string }) {
@@ -53,10 +54,14 @@ export function SelectActions() {
             <button
                 ref={primaryRef}
                 type="button"
-                disabled={paused}
-                title={paused ? 'Dessin en pause' : undefined}
-                onClick={() => { handOff.current = true; startPlacing(); }}
-                className={`${primaryButton} disabled:cursor-not-allowed disabled:opacity-50`}
+                aria-disabled={paused}
+                aria-describedby={paused ? PAUSE_BANNER_ID : undefined}
+                onClick={() => {
+                    if (paused) return;
+                    handOff.current = true;
+                    startPlacing();
+                }}
+                className={`${primaryButton} ${paused ? 'cursor-not-allowed opacity-50' : ''}`}
             >
                 <ColorDot colorId={colorId} />
                 Placer un pixel
