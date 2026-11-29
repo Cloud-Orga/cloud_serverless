@@ -157,6 +157,11 @@ func handleDiscordDraw(w http.ResponseWriter, r *http.Request, it interaction, c
 		discordReply(w, msg, true)
 		return
 	}
+	if isPaused(r.Context()) {
+		logger.Info("draw refusé : pause", "correlation_id", correlationID, "user_id", it.userID())
+		discordReply(w, "Le dessin est en pause.", true)
+		return
+	}
 
 	eventID := newID()
 	// Discord impose 3 secondes : on garde de la marge pour la réponse.

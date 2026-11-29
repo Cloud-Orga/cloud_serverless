@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"os"
 	"testing"
 )
@@ -10,6 +11,7 @@ const testPalette = `{"colors":[{"id":1,"name":"Blanc"},{"id":2,"name":"Rouge"},
 
 func TestMain(m *testing.M) {
 	os.Setenv("PALETTE_JSON", testPalette)
+	readPaused = func(context.Context) (bool, error) { return false, nil }
 	os.Exit(m.Run())
 }
 

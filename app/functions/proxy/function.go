@@ -92,6 +92,12 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg, "correlation_id": correlationID})
 		return
 	}
+	if isPaused(r.Context()) {
+		logger.Info("dessin refusé : pause", "correlation_id", correlationID, "user_id", userID)
+		writeJSON(w, http.StatusLocked, map[string]string{"error": "dessin en pause", "correlation_id": correlationID})
+		return
+	}
+
 	// 6. Publish
 	eventID := newID()
 
