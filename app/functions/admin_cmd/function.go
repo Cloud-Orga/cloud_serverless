@@ -37,7 +37,7 @@ type adminCommand struct {
 }
 
 type stateStore interface {
-	SetPaused(ctx context.Context, paused bool, by string, at time.Time) (bool, error)
+	SetPaused(ctx context.Context, paused bool, at time.Time) (bool, error)
 }
 
 type deps struct {
@@ -99,13 +99,13 @@ func handle(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "commande échouée", http.StatusInternalServerError)
 			return
 		}
-		content = "La commande a échoué. Réessayez dans quelques minutes."
+		content = "La commande n'a peut-être pas été appliquée. Vérifiez l'état de la toile avant de réessayer."
 	}
 	// l'action est faite : une réponse impossible ne doit pas la rejouer
 	if err := d.reply(ctx, cmd.ApplicationID, cmd.Token, content); err != nil {
 		logger.Error("réponse Discord impossible", "message_id", messageID, "correlation_id", correlationID, "error", err.Error())
 	}
-	logger.Info("commande admin traitée", "message_id", messageID, "correlation_id", correlationID, "user_id", cmd.UserID)
+	logger.Info("commande admin traitée", "message_id", messageID, "correlation_id", correlationID, "user_id", cmd.UserID, "options", string(cmd.Options))
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -123,7 +123,7 @@ func process(ctx context.Context, d deps, cmd adminCommand, at time.Time) (strin
 	switch a.Name {
 	case "pause", "resume":
 		paused := a.Name == "pause"
-		applied, err := d.state.SetPaused(ctx, paused, cmd.UserID, at)
+		applied, err := d.state.SetPaused(ctx, paused, at)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", a.Name, err)
 		}

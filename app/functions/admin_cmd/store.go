@@ -33,7 +33,7 @@ func (s firestoreState) ref() *firestore.DocumentRef {
 
 // SetPaused n'écrit que si la commande est plus récente que la dernière pause ou reprise :
 // Pub/Sub peut livrer un /admin pause réessayé après le /admin resume qui l'a suivi.
-func (s firestoreState) SetPaused(ctx context.Context, paused bool, by string, at time.Time) (bool, error) {
+func (s firestoreState) SetPaused(ctx context.Context, paused bool, at time.Time) (bool, error) {
 	applied := false
 	err := s.c.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
 		applied = false
@@ -41,13 +41,22 @@ func (s firestoreState) SetPaused(ctx context.Context, paused bool, by string, a
 		if err != nil && status.Code(err) != codes.NotFound {
 			return err
 		}
+		var last any
 		if err == nil {
-			if last, ok := snap.Data()["paused_at"].(time.Time); ok && last.After(at) {
-				return nil
-			}
+			last = snap.Data()["paused_at"]
+		}
+		if !newerThan(at, last) {
+			return nil
 		}
 		applied = true
-		return tx.Set(s.ref(), map[string]any{"paused": paused, "paused_at": at, "paused_by": by}, firestore.MergeAll)
+		return tx.Set(s.ref(), map[string]any{"paused": paused, "paused_at": at}, firestore.MergeAll)
 	})
 	return applied, err
+}
+
+// newerThan dit si une commande publiée à at passe après la dernière valeur enregistrée (absente = oui).
+// Une même commande rejouée (même heure) s'applique encore : le résultat est identique.
+func newerThan(at time.Time, last any) bool {
+	t, ok := last.(time.Time)
+	return !ok || !t.After(at)
 }

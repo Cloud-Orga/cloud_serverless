@@ -21,7 +21,7 @@ type fakeState struct {
 	err      error
 }
 
-func (f *fakeState) SetPaused(_ context.Context, paused bool, _ string, at time.Time) (bool, error) {
+func (f *fakeState) SetPaused(_ context.Context, paused bool, at time.Time) (bool, error) {
 	if f.err != nil {
 		return false, f.err
 	}
@@ -115,7 +115,7 @@ func TestEchecPrevientALaDerniereTentative(t *testing.T) {
 	d := testDeps(&fakeState{err: errors.New("firestore indisponible")})
 	d.reply = func(_ context.Context, _, _, content string) error { got = content; return nil }
 
-	if rec := push(t, d, adminCmd("pause"), maxAttempts); rec.Code != http.StatusOK || !strings.Contains(got, "échoué") {
+	if rec := push(t, d, adminCmd("pause"), maxAttempts); rec.Code != http.StatusOK || !strings.Contains(got, "peut-être") {
 		t.Errorf("statut=%d réponse=%q", rec.Code, got)
 	}
 }
@@ -144,5 +144,26 @@ func TestReplyModifieLeMessageOriginal(t *testing.T) {
 	}
 	if method != http.MethodPatch || path != "/webhooks/app/tok/messages/@original" || !strings.Contains(body, "Dessin repris.") {
 		t.Errorf("%s %s %s", method, path, body)
+	}
+}
+
+func TestNewerThan(t *testing.T) {
+	tests := []struct {
+		name string
+		last any
+		want bool
+	}{
+		{"aucune valeur", nil, true},
+		{"valeur plus ancienne", publishedAt.Add(-time.Second), true},
+		{"même commande rejouée", publishedAt, true},
+		{"commande plus récente déjà appliquée", publishedAt.Add(time.Second), false},
+		{"champ d'un autre type", "hier", true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := newerThan(publishedAt, tc.last); got != tc.want {
+				t.Errorf("newerThan = %v, attendu %v", got, tc.want)
+			}
+		})
 	}
 }
