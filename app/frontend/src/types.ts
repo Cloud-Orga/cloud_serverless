@@ -107,7 +107,7 @@ export interface DrawStats {
     failed: number;
     /** Accepted but never seen within the confirmation timeout, since start */
     unconfirmed: number;
-    /** True while nothing can start: see waitingFor */
+    /** waitingFor !== null */
     paused: boolean;
     /** Why nothing starts right now, null when sending normally (or nothing to send) */
     waitingFor: DrawWait | null;

@@ -44,7 +44,7 @@ const ERROR_DEDUP_MS = 5_000;
 const SWEEP_GRANULARITY_MS = 250;    // batches confirmation timeouts that expire close together
 const UNCONFIRMED_COLLECT_MS = 1_000; // lets a burst of timeouts gather into one message
 const MINUTE_MS = 60_000;
-const BUDGET_MARGIN_MS = 1_000;      // the worker counts by publish time: leave room for clock skew
+const BUDGET_MARGIN_MS = 2_000;      // client vs server clock skew allowed around minute boundaries
 
 interface Entry {
     readonly key: number;
@@ -61,8 +61,6 @@ interface Entry {
     reqId: number;
     /** Confirmation deadline, while accepted */
     deadline: number;
-    /** Client minute of the request in flight or awaiting confirmation (-1 = none): it uses the budget */
-    minute: number;
     // Intrusive list links: an entry is in the queue (queued) or the await list (accepted), never both
     prev: Entry | null;
     next: Entry | null;
@@ -107,6 +105,13 @@ class EntryList {
     }
 }
 
+/** Unix minutes a request sent at `now` may be counted in by the worker */
+const budgetMinutes = (now: number): number[] => {
+    const before = Math.floor((now - BUDGET_MARGIN_MS) / MINUTE_MS);
+    const after = Math.floor((now + BUDGET_MARGIN_MS) / MINUTE_MS);
+    return before === after ? [before] : [before, after];
+};
+
 const jitter = (ms: number) => ms / 2 + Math.random() * (ms / 2); // "equal jitter": never 0, spreads clients
 
 const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -147,9 +152,8 @@ export class DrawQueue {
     private halted = false;
     /** Admin pause seen through config/state: nothing starts until it ends */
     private held = false;
-    /** Requests of the current client minute still in flight or awaiting confirmation */
-    private budgetMinute = -1;
-    private budgetUsed = 0;
+    /** Per minute: own requests the worker's count has not shown yet, and the last count seen (see takeBudget) */
+    private readonly minutes = new Map<number, { pending: number; seen: number }>();
     /** The minute's budget is used: nothing starts before this time */
     private budgetUntil = 0;
     private startTimer: ReturnType<typeof setTimeout> | null = null;
@@ -223,7 +227,7 @@ export class DrawQueue {
                 } else {
                     const entry: Entry = {
                         key, x, y, color, state: 'queued', followUp: 0, attempts: 0,
-                        reqId: 0, deadline: 0, minute: -1, prev: null, next: null,
+                        reqId: 0, deadline: 0, prev: null, next: null,
                     };
                     this.entries.set(key, entry);
                     this.queue.push(entry);
@@ -417,17 +421,17 @@ export class DrawQueue {
         };
     }
 
-    /** Why nothing starts right now, most important reason first */
+    /** Why nothing starts right now, most important reason first; only while something is pending */
     private waiting(): Pick<DrawStats, 'paused' | 'waitingFor' | 'resumeAt'> {
         const now = Date.now();
         const wait = (waitingFor: DrawWait, resumeAt = 0) => ({ paused: true, waitingFor, resumeAt });
-        if (this.held) return wait('pause');
-        if (isOffline()) return wait('offline');
-        // A halt only matters while something waits; afterwards the next drawing resumes
-        if (this.halted && this.entries.size > 0) return wait('session');
-        if (now < this.pausedRetryUntil) return wait('pause', this.pausedRetryUntil);
-        if (now < this.budgetUntil && this.queuedCount() > 0) return wait('limit', this.budgetUntil);
-        if (now < this.pauseUntil) return wait('busy', this.pauseUntil);
+        if (this.entries.size > 0) {
+            if (this.held || now < this.pausedRetryUntil) return wait('pause');
+            if (isOffline()) return wait('offline');
+            if (this.halted) return wait('session');
+            if (this.queuedCount() > 0 && now < this.budgetUntil) return wait('limit', this.budgetUntil);
+            if (this.queuedCount() > 0 && now < this.pauseUntil) return wait('busy', this.pauseUntil);
+        }
         return { paused: false, waitingFor: null, resumeAt: 0 };
     }
 
@@ -477,16 +481,31 @@ export class DrawQueue {
     }
 
     /**
-     * 0 while the minute's budget allows another request, else the start of the next minute.
-     * Used = what the worker already counted + our requests not confirmed yet (a confirmed
-     * pixel leaves this count exactly when the worker's count includes it).
+     * 0 while the budget allows another request, else when the next minute starts. A minute's
+     * usage = the worker's count + our requests that count does not show yet.
      */
     private budgetResumeAt(now: number): number {
-        const limit = this.budget?.limit() ?? Infinity;
-        if (limit === Infinity) return this.setBudgetUntil(0);
-        const minute = Math.floor(now / MINUTE_MS);
-        const used = this.budget!.counted(minute) + (this.budgetMinute === minute ? this.budgetUsed : 0);
-        return this.setBudgetUntil(used < limit ? 0 : (minute + 1) * MINUTE_MS + BUDGET_MARGIN_MS);
+        const budget = this.budget;
+        const limit = budget?.limit() ?? Infinity;
+        if (!budget || limit === Infinity) return this.setBudgetUntil(0);
+        let full = -1;
+        for (const minute of budgetMinutes(now)) {
+            const counted = budget.counted(minute);
+            const used = counted + this.reconcile(minute, counted);
+            if (used >= limit) full = Math.max(full, minute);
+        }
+        return this.setBudgetUntil(full < 0 ? 0 : (full + 1) * MINUTE_MS + BUDGET_MARGIN_MS);
+    }
+
+    /** Our requests not yet in the worker's count: each increase of the count is taken as ours */
+    private reconcile(minute: number, counted: number): number {
+        const m = this.minutes.get(minute);
+        if (!m) return 0;
+        if (counted > m.seen) {
+            m.pending = Math.max(0, m.pending - (counted - m.seen));
+            m.seen = counted;
+        }
+        return m.pending;
     }
 
     private setBudgetUntil(at: number): number {
@@ -497,19 +516,27 @@ export class DrawQueue {
         return at;
     }
 
-    private takeBudget(e: Entry, now: number): void {
-        const minute = Math.floor(now / MINUTE_MS);
-        if (minute !== this.budgetMinute) {
-            this.budgetMinute = minute;
-            this.budgetUsed = 0;
+    /**
+     * The worker counts a pixel in the minute of its publish time, on the server clock: a request
+     * sent near a minute boundary may land on either side, so it counts in both. It stops counting
+     * once the worker's count shows it, or when the server answered that it published nothing.
+     */
+    private takeBudget(now: number): readonly number[] {
+        const minutes = budgetMinutes(now);
+        for (const minute of minutes) {
+            const m = this.minutes.get(minute);
+            if (m) m.pending++;
+            else this.minutes.set(minute, { pending: 1, seen: this.budget?.counted(minute) ?? 0 });
         }
-        this.budgetUsed++;
-        e.minute = minute;
+        for (const minute of this.minutes.keys()) if (minute < minutes[0] - 1) this.minutes.delete(minute);
+        return minutes;
     }
 
-    private releaseBudget(e: Entry): void {
-        if (e.minute === this.budgetMinute) this.budgetUsed--;
-        e.minute = -1;
+    private releaseBudget(minutes: readonly number[]): void {
+        for (const minute of minutes) {
+            const m = this.minutes.get(minute);
+            if (m && m.pending > 0) m.pending--;
+        }
     }
 
     private resumeAt(): number {
@@ -539,7 +566,7 @@ export class DrawQueue {
         e.reqId = reqId;
         this.active++;
         this.lastStartAt = now;
-        this.takeBudget(e, now);
+        const minutes = this.takeBudget(now);
         const ctrl = new AbortController();
         this.controllers.set(reqId, ctrl);
         const epoch = this.epoch;
@@ -551,18 +578,20 @@ export class DrawQueue {
             pending = Promise.reject(err);
         }
         pending.then(
-            (res) => this.onResult(e, reqId, epoch, res),
-            (err: unknown) => this.onResult(e, reqId, epoch, {
+            (res) => this.onResult(e, reqId, epoch, minutes, res),
+            (err: unknown) => this.onResult(e, reqId, epoch, minutes, {
                 ok: false, kind: 'network', status: 0, message: err instanceof Error ? err.message : String(err),
             }),
         );
         this.commit(true);
     }
 
-    private onResult(e: Entry, reqId: number, epoch: number, res: DrawResult): void {
+    private onResult(e: Entry, reqId: number, epoch: number, minutes: readonly number[], res: DrawResult): void {
         if (this.disposed) return;
         this.active--;
         this.controllers.delete(reqId);
+        // An HTTP error means the proxy published nothing; a network error may come after publishing
+        if (!res.ok && res.kind !== 'network') this.releaseBudget(minutes);
         const now = Date.now();
         // Stale: confirmed by the listener before the response, or superseded since
         const current = e.reqId === reqId && e.state === 'sending' && this.entries.get(e.key) === e;
@@ -678,7 +707,6 @@ export class DrawQueue {
     }
 
     private requeueFront(e: Entry): void {
-        this.releaseBudget(e);
         if (e.followUp !== 0) {
             // The failed color may or may not be written: sending the newer one is right either way
             e.color = e.followUp;
@@ -695,7 +723,6 @@ export class DrawQueue {
      * Expects the entry out of the queue; removes it from the await list if needed.
      */
     private settle(e: Entry): void {
-        this.releaseBudget(e);
         if (e.state === 'accepted') this.awaiting.remove(e);
         else if (e.state === 'sending' && e.reqId !== 0) {
             this.sending--;

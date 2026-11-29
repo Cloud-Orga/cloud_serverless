@@ -656,43 +656,77 @@ describe('lifecycle', () => {
 
 describe('per-minute budget', () => {
     const MINUTE = 60_000;
-    const start = Date.UTC(2026, 10, 29, 12, 0, 0);
+    const minuteStart = Date.UTC(2026, 10, 29, 12, 0, 0);
     const budget = (limit: number, counted = 0) => ({ limit: () => limit, counted: vi.fn(() => counted) });
 
-    beforeEach(() => vi.setSystemTime(start));
+    beforeEach(() => vi.setSystemTime(minuteStart + 30_000));
 
     it('sends up to the limit, then waits for the next minute', async () => {
         const q = make({ concurrency: 10, budget: budget(3) });
         q.enqueue(range(5));
         expect(transport.calls).toHaveLength(3);
-        expect(q.stats()).toMatchObject({ queued: 2, waitingFor: 'limit', resumeAt: start + MINUTE + 1_000, limit: 3 });
-        await vi.advanceTimersByTimeAsync(MINUTE + 999);
+        const resumeAt = minuteStart + MINUTE + 2_000;
+        expect(q.stats()).toMatchObject({ queued: 2, waitingFor: 'limit', resumeAt, limit: 3 });
+        await vi.advanceTimersByTimeAsync(resumeAt - Date.now() - 1);
         expect(transport.calls).toHaveLength(3);
         await vi.advanceTimersByTimeAsync(1);
         expect(transport.calls).toHaveLength(5);
         expect(q.stats().waitingFor).toBeNull();
     });
 
-    it('counts what the worker already counted this minute', () => {
+    it('adds what the worker already counted this minute (Discord, other tabs)', () => {
         const b = budget(5, 4);
-        const q = make({ concurrency: 10, budget: b });
-        q.enqueue(range(3));
+        make({ concurrency: 10, budget: b }).enqueue(range(3));
         expect(transport.calls).toHaveLength(1);
-        expect(b.counted).toHaveBeenCalledWith(Math.floor(start / MINUTE));
+        expect(b.counted).toHaveBeenCalledWith(Math.floor(Date.now() / MINUTE));
     });
 
-    it('frees the slot of a pixel once the worker counted it', async () => {
+    it('stops counting a request once the worker count shows it, not on confirmation', async () => {
         let counted = 0;
-        const q = make({ concurrency: 10, budget: { limit: () => 2, counted: () => counted } });
-        q.enqueue(range(3));
+        const q = make({ concurrency: 10, budget: { limit: () => 3, counted: () => counted } });
+        q.enqueue(range(5));
+        expect(transport.calls).toHaveLength(3);
         transport.next(OK);
         await flush();
-        expect(transport.calls).toHaveLength(2);
-        // The worker counts pixel 0 and the listener confirms it: still 2 used this minute
-        counted = 1;
-        q.confirm([{ x: 0, y: 0, color: 4 }]);
+        q.confirm([{ x: 0, y: 0, color: 4 }]);       // the count has not caught up: still 3 used
         q.budgetChanged();
-        expect(transport.calls).toHaveLength(2);
+        expect(transport.calls).toHaveLength(3);
+        counted = 1;                                 // the worker counted pixel 0: 1 + 2 pending
+        q.budgetChanged();
+        expect(transport.calls).toHaveLength(3);
+        counted = 3;
+        q.budgetChanged();
+        expect(transport.calls).toHaveLength(3);     // 3 counted, limit reached
+    });
+
+    it('gives back the slot of a request the server refused, not of a network failure', async () => {
+        const q = make({ concurrency: 1, budget: budget(1), confirmTimeoutMs: 600_000 });
+        q.enqueue(range(1));
+        transport.next(E503);
+        await vi.advanceTimersByTimeAsync(500);
+        expect(transport.calls).toHaveLength(2);     // the 503 published nothing
+        transport.next(err('network', 0, 'Réseau indisponible'));
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(transport.calls).toHaveLength(2);     // may have been published: still counted
+        expect(q.stats().waitingFor).toBe('limit');
+    });
+
+    it('counts a request sent near a minute boundary in both minutes', async () => {
+        vi.setSystemTime(minuteStart + MINUTE - 1_000);
+        const q = make({ concurrency: 1, budget: budget(1), confirmTimeoutMs: 600_000 });
+        q.enqueue(range(2));
+        transport.next(OK);
+        await flush();
+        await vi.advanceTimersByTimeAsync(2_000);    // the next minute has started on the client clock
+        expect(transport.calls).toHaveLength(1);
+        expect(q.stats().resumeAt).toBe(minuteStart + 2 * MINUTE + 2_000);
+    });
+
+    it('sends nothing while an admin blocks the user', () => {
+        const q = make({ concurrency: 10, budget: budget(0) });
+        q.enqueue(range(2));
+        expect(transport.calls).toHaveLength(0);
+        expect(q.stats()).toMatchObject({ waitingFor: 'limit', limit: 0 });
     });
 
     it('sends freely when the limit is unknown or unlimited', () => {

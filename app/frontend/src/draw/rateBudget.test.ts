@@ -32,6 +32,6 @@ describe('RateBudget', () => {
         b.setDoc(doc({ window: 100, count: 3 }));
         expect(b.counted(100)).toBe(3);
         expect(b.counted(101)).toBe(0);
-        expect(b.counted(99)).toBe(3);
+        expect(b.counted(99)).toBe(0);
     });
 });

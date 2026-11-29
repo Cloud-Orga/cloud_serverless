@@ -38,7 +38,6 @@ export class RateBudget implements SendBudget {
     }
 
     counted(minute: number): number {
-        // A window ahead of the client minute means the client clock is late: still this minute
-        return this.doc && this.doc.window >= minute ? this.doc.count : 0;
+        return this.doc && this.doc.window === minute ? this.doc.count : 0;
     }
 }
