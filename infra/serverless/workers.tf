@@ -84,7 +84,7 @@ module "admin_cmd" {
   depends_on = [google_firestore_database.main]
 }
 
-# admin-cmd écrit config/state (pause, effacement, limite globale) et les limites des utilisateurs
+# admin-cmd écrit config/state (pause)
 resource "google_project_iam_member" "admin_cmd_datastore" {
   project = var.project_id
   role    = "roles/datastore.user"
