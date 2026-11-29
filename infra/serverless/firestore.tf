@@ -38,6 +38,7 @@ resource "google_firestore_index" "pixels_chunk_updated_at" {
 # Le navigateur écoute seulement les chunks qu'il affiche (onSnapshot). Il LIT la collection pixels :
 # toute écriture directe est refusée, elles passent toutes par la gateway puis la file (exigence du sujet).
 # config/state et ratelimits/{user} se lisent document par document (jamais en liste) ; le reste est fermé.
+# ratelimits/{user} ne contient que des compteurs, et les identifiants Discord sont déjà publics dans pixels.
 resource "google_project_service" "firebaserules" {
   service            = "firebaserules.googleapis.com"
   disable_on_destroy = false
