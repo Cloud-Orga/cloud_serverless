@@ -10,8 +10,9 @@ import { paletteColor, timestampToMillis } from './FirestorePixelSource';
  * Calls `cb` with { status: 'loading' } first (synchronously), then 'empty',
  * 'ready' or 'error'. Returns the unsubscribe function, safe to call at any
  * time, including right away (React StrictMode mounts twice).
+ * A doc written before the last clear (clearedAtMs) is reported as empty.
  */
-export function watchPixel(x: number, y: number, cb: (info: PixelInfo) => void): () => void {
+export function watchPixel(x: number, y: number, cb: (info: PixelInfo) => void, clearedAtMs = 0): () => void {
     let active = true;
     let last: PixelInfo | null = null;
     const emit = (info: PixelInfo) => {
@@ -39,11 +40,16 @@ export function watchPixel(x: number, y: number, cb: (info: PixelInfo) => void):
                     return;
                 }
                 const data = snap.data();
+                const updatedAtMs = timestampToMillis(data.updated_at);
+                if (clearedAtMs > 0 && updatedAtMs <= clearedAtMs) {
+                    if (!snap.metadata.fromCache) emit({ status: 'empty' });
+                    return;
+                }
                 emit({
                     status: 'ready',
                     color: paletteColor(data.color),
                     userId: typeof data.user_id === 'string' ? data.user_id : '',
-                    updatedAtMs: timestampToMillis(data.updated_at),
+                    updatedAtMs,
                 });
             },
             error: (e) => emit({ status: 'error', message: e.message || e.code }),
