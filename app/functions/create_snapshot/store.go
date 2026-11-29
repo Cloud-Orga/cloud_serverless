@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
 	"cloud.google.com/go/firestore"
 	"cloud.google.com/go/storage"
 	"google.golang.org/api/iterator"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const (
@@ -74,6 +77,18 @@ func (s firestoreSource) ChangedSince(ctx context.Context, since time.Time, fn f
 	}
 }
 
+func (s firestoreSource) ClearedAt(ctx context.Context) (time.Time, error) {
+	snap, err := s.c.Collection("config").Doc("state").Get(ctx)
+	if status.Code(err) == codes.NotFound {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	t, _ := snap.Data()["cleared_at"].(time.Time)
+	return t, nil
+}
+
 // bucketStore range les blocs et les métadonnées dans le bucket privé des snapshots.
 type bucketStore struct{ b *storage.BucketHandle }
 
@@ -103,6 +118,26 @@ func (s bucketStore) SaveMeta(ctx context.Context, m meta) error {
 		return err
 	}
 	return s.write(ctx, metaObject, "application/json", data)
+}
+
+func (s bucketStore) DeleteTilesExcept(ctx context.Context, keep map[string]bool) error {
+	it := s.b.Objects(ctx, &storage.Query{Prefix: tilePrefix})
+	for {
+		attrs, err := it.Next()
+		if errors.Is(err, iterator.Done) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		id := strings.TrimSuffix(strings.TrimPrefix(attrs.Name, tilePrefix), ".png")
+		if keep[id] {
+			continue
+		}
+		if err := s.b.Object(attrs.Name).Delete(ctx); err != nil && !errors.Is(err, storage.ErrObjectNotExist) {
+			return err
+		}
+	}
 }
 
 // read renvoie nil, nil si l'objet n'existe pas.
