@@ -6,4 +6,5 @@ region     = "europe-west1"
 cors_allowed_origins = ["https://front-1059498870523.europe-west1.run.app"]
 
 # Clé publique Discord (publique par nature). prd reprend celle de dev tant qu'aucune application Discord dédiée n'existe.
-discord_public_key = "04d7fccf748aa62cc9207881b043b6d64bfc42c99171efcab034c68cfa3f78d9"
+discord_public_key   = "04d7fccf748aa62cc9207881b043b6d64bfc42c99171efcab034c68cfa3f78d9"
+trace_sampling_ratio = 0.1

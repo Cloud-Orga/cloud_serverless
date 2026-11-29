@@ -8,8 +8,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testTimestamp = "1700000000"
@@ -322,5 +324,21 @@ func TestDiscordDrawEchecPublication(t *testing.T) {
 
 	if typ != 4 || !ephemeral || strings.Contains(content, "Pixel envoyé") {
 		t.Errorf("type=%d privé=%v contenu=%q : jamais un faux « pixel envoyé »", typ, ephemeral, content)
+	}
+}
+
+func TestInteractionAge(t *testing.T) {
+	now := time.UnixMilli(1_800_000_000_000)
+	// identifiant construit à la main : créé 1,5 s avant "now"
+	created := now.UnixMilli() - 1500
+	id := strconv.FormatUint(uint64(created-discordEpoch)<<22, 10)
+	age, ok := interactionAge(id, now)
+	if !ok || age != 1500*time.Millisecond {
+		t.Fatalf("âge = %v, %v ; attendu 1,5 s", age, ok)
+	}
+	for _, bad := range []string{"", "abc", "0"} {
+		if _, ok := interactionAge(bad, now); ok {
+			t.Errorf("%q ne devrait pas donner d'âge", bad)
+		}
 	}
 }

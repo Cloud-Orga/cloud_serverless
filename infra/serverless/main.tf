@@ -13,7 +13,8 @@ resource "google_storage_bucket" "functions_src" {
 }
 
 module "discord_proxy" {
-  source = "./modules/function"
+  source               = "./modules/function"
+  trace_sampling_ratio = var.trace_sampling_ratio
 
   project_id    = var.project_id
   region        = var.region
@@ -53,7 +54,8 @@ module "discord_proxy" {
 }
 
 module "proxy" {
-  source = "./modules/function"
+  source               = "./modules/function"
+  trace_sampling_ratio = var.trace_sampling_ratio
 
   project_id    = var.project_id
   region        = var.region
@@ -87,7 +89,8 @@ module "proxy" {
 
 # Lecture d'un pixel : GET /pixel?x=&y= (lecture seule de Firestore)
 module "get_pixel" {
-  source = "./modules/function"
+  source               = "./modules/function"
+  trace_sampling_ratio = var.trace_sampling_ratio
 
   project_id    = var.project_id
   region        = var.region

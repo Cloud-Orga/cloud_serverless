@@ -14,6 +14,8 @@ locals {
     "apikeys.googleapis.com",
     "servicecontrol.googleapis.com",
     "servicemanagement.googleapis.com",
+    "telemetry.googleapis.com",  # réception des traces et mesures OpenTelemetry (OTLP)
+    "cloudtrace.googleapis.com", # lecture des traces dans la console
   ])
 }
 

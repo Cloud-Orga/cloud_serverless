@@ -2,7 +2,8 @@
 
 # Worker des pixels : lit pixel-events (souscription push) et écrit dans Firestore
 module "draw_pixel" {
-  source = "./modules/function"
+  source               = "./modules/function"
+  trace_sampling_ratio = var.trace_sampling_ratio
 
   project_id    = var.project_id
   region        = var.region
@@ -66,7 +67,8 @@ resource "google_service_account_iam_member" "pubsub_creates_push_tokens" {
 
 # Worker des commandes admin
 module "admin_cmd" {
-  source = "./modules/function"
+  source               = "./modules/function"
+  trace_sampling_ratio = var.trace_sampling_ratio
 
   project_id    = var.project_id
   region        = var.region

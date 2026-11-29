@@ -43,3 +43,14 @@ variable "rate_limit_per_minute" {
     error_message = "rate_limit_per_minute doit être un entier positif ou nul."
   }
 }
+
+variable "trace_sampling_ratio" {
+  description = "Part des traces OpenTelemetry conservées (1 = toutes). Toutes sur dev ; moins sur prd, où le volume est celui des vrais utilisateurs."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.trace_sampling_ratio >= 0 && var.trace_sampling_ratio <= 1
+    error_message = "trace_sampling_ratio doit être compris entre 0 et 1."
+  }
+}

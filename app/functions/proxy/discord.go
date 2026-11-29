@@ -8,15 +8,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/GoogleCloudPlatform/functions-framework-go/functions"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func init() {
-	functions.HTTP("DiscordProxy", handleDiscord)
+	functions.HTTP("DiscordProxy", instrumented("DiscordProxy", handleDiscord))
 }
 
 // interaction : ce que Discord envoie (seuls les champs utiles au worker).
@@ -153,7 +157,7 @@ func handleDiscordDraw(w http.ResponseWriter, r *http.Request, it interaction, c
 		msg = validate(req)
 	}
 	if msg != "" {
-		logger.Warn("draw refusé", "correlation_id", correlationID, "user_id", it.userID(), "reason", msg)
+		logger.WarnContext(r.Context(), "draw refusé", "correlation_id", correlationID, "user_id", it.userID(), "reason", msg)
 		discordReply(w, msg, true)
 		return
 	}
@@ -164,12 +168,12 @@ func handleDiscordDraw(w http.ResponseWriter, r *http.Request, it interaction, c
 	defer cancel()
 	evt := drawEvent{X: *req.X, Y: *req.Y, Color: *req.Color, UserID: it.userID()}
 	if err := publish(ctx, evt, eventID, correlationID); err != nil {
-		logger.Error("publication impossible", "correlation_id", correlationID, "event_id", eventID, "command", "draw", "error", err.Error())
+		logger.ErrorContext(r.Context(), "publication impossible", "correlation_id", correlationID, "event_id", eventID, "command", "draw", "error", err.Error())
 		discordReply(w, "Impossible d'envoyer le pixel, réessayez.", true)
 		return
 	}
 
-	logger.Info("pixel.draw accepté", "correlation_id", correlationID, "event_id", eventID, "user_id", evt.UserID, "x", evt.X, "y", evt.Y)
+	logger.InfoContext(r.Context(), "pixel.draw accepté", "correlation_id", correlationID, "event_id", eventID, "user_id", evt.UserID, "x", evt.X, "y", evt.Y)
 	discordReply(w, fmt.Sprintf("Pixel envoyé en (%d, %d) : %s", evt.X, evt.Y, colorName(evt.Color)), false)
 }
 
@@ -181,7 +185,7 @@ func handleDiscord(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Correlation-Id", correlationID)
 
 	if r.Method != http.MethodPost {
-		logger.Warn("méthode refusée", "correlation_id", correlationID, "method", r.Method)
+		logger.WarnContext(r.Context(), "méthode refusée", "correlation_id", correlationID, "method", r.Method)
 		w.Header().Set("Allow", http.MethodPost)
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "POST uniquement", "correlation_id": correlationID})
 		return
@@ -189,31 +193,43 @@ func handleDiscord(w http.ResponseWriter, r *http.Request) {
 
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
-		logger.Warn("corps illisible", "correlation_id", correlationID)
+		logger.WarnContext(r.Context(), "corps illisible", "correlation_id", correlationID)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "corps illisible", "correlation_id": correlationID})
 		return
 	}
 
 	if !verifySignature(r, body) {
-		logger.Warn("signature invalide", "correlation_id", correlationID)
+		logger.WarnContext(r.Context(), "signature invalide", "correlation_id", correlationID)
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "signature invalide", "correlation_id": correlationID})
 		return
 	}
 
 	var it interaction
 	if err := json.Unmarshal(body, &it); err != nil {
-		logger.Warn("JSON invalide", "correlation_id", correlationID)
+		logger.WarnContext(r.Context(), "JSON invalide", "correlation_id", correlationID)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON invalide", "correlation_id": correlationID})
 		return
 	}
 
+	// Délai entre la création de l'interaction chez Discord et son arrivée ici : le budget de 3 s court depuis
+	// cette création, pas depuis notre réception. Un délai déjà élevé à l'arrivée explique une erreur « ne répond plus »
+	// que nos propres durées (quelques ms) ne montrent pas.
+	if age, ok := interactionAge(it.ID, time.Now()); ok {
+		trace.SpanFromContext(r.Context()).SetAttributes(attribute.Int64("discord.arrival_delay_ms", age.Milliseconds()))
+		level := slog.LevelInfo
+		if age > time.Second {
+			level = slog.LevelWarn
+		}
+		logger.Log(r.Context(), level, "interaction reçue", "correlation_id", correlationID, "arrival_delay_ms", age.Milliseconds(), "type", it.Type)
+	}
+
 	switch it.Type {
 	case 1: // PING : Discord vérifie que l'endpoint répond
-		logger.Info("ping discord", "correlation_id", correlationID)
+		logger.InfoContext(r.Context(), "ping discord", "correlation_id", correlationID)
 		writeJSON(w, http.StatusOK, map[string]int{"type": 1})
 	case 2: // commande slash : on publie, puis on répond « accusé différé »
 		if it.Data.Name == "ping" {
-			logger.Info("discord ping command", "correlation_id", correlationID)
+			logger.InfoContext(r.Context(), "discord ping command", "correlation_id", correlationID)
 			writeJSON(w, http.StatusOK, map[string]any{
 				"type": 4,
 				"data": map[string]string{"content": "pong"},
@@ -221,7 +237,7 @@ func handleDiscord(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if it.userID() == "" || it.Data.Name == "" {
-			logger.Warn("commande incomplète", "correlation_id", correlationID)
+			logger.WarnContext(r.Context(), "commande incomplète", "correlation_id", correlationID)
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "commande incomplète", "correlation_id": correlationID})
 			return
 		}
@@ -251,15 +267,34 @@ func handleDiscord(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		if err := publishDiscord(ctx, cmd, eventID, correlationID); err != nil {
-			logger.Error("publication impossible", "correlation_id", correlationID, "event_id", eventID, "command", cmd.Command, "error", err.Error())
+			logger.ErrorContext(r.Context(), "publication impossible", "correlation_id", correlationID, "event_id", eventID, "command", cmd.Command, "error", err.Error())
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "file indisponible", "correlation_id": correlationID})
 			return
 		}
 
-		logger.Info("discord.command accepté", "correlation_id", correlationID, "event_id", eventID, "command", cmd.Command, "user_id", cmd.UserID)
+		logger.InfoContext(r.Context(), "discord.command accepté", "correlation_id", correlationID, "event_id", eventID, "command", cmd.Command, "user_id", cmd.UserID)
 		writeJSON(w, http.StatusOK, map[string]int{"type": 5})
 	default:
-		logger.Warn("type d'interaction non géré", "correlation_id", correlationID, "type", it.Type)
+		logger.WarnContext(r.Context(), "type d'interaction non géré", "correlation_id", correlationID, "type", it.Type)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "type non géré", "correlation_id": correlationID})
 	}
+}
+
+// discordEpoch : 1er janvier 2015, origine des identifiants « snowflake » de Discord.
+const discordEpoch = 1420070400000
+
+// interactionAge donne l'âge d'une interaction d'après son identifiant (les 42 bits de poids fort sont l'heure en ms).
+func interactionAge(id string, now time.Time) (time.Duration, bool) {
+	n, err := strconv.ParseUint(id, 10, 64)
+	if err != nil || n == 0 {
+		return 0, false
+	}
+	created := time.UnixMilli(int64(n>>22) + discordEpoch)
+	if created.After(now.Add(time.Minute)) { // identifiant farfelu
+		return 0, false
+	}
+	if created.After(now) {
+		return 0, true
+	}
+	return now.Sub(created), true
 }
