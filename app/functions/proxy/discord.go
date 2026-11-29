@@ -184,6 +184,14 @@ func handleDiscord(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-Correlation-Id", correlationID)
 
+	// GET : sonde de réchauffage de la gateway (Cloud Scheduler, voir infra/serverless/warmer.tf). Aucune donnée,
+	// aucun effet : elle sert seulement à garder la gateway éveillée (premier appel après 40 min : ~3 s, au-delà du
+	// délai de Discord). Les vraies interactions restent des POST signés.
+	if r.Method == http.MethodGet {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return
+	}
+
 	if r.Method != http.MethodPost {
 		logger.WarnContext(r.Context(), "méthode refusée", "correlation_id", correlationID, "method", r.Method)
 		w.Header().Set("Allow", http.MethodPost)

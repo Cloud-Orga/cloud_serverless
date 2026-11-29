@@ -95,9 +95,20 @@ func TestDiscordSignatureRefusee(t *testing.T) {
 }
 
 func TestDiscordMethodeRefusee(t *testing.T) {
-	rec := serve(httptest.NewRequest(http.MethodGet, "/discord", nil))
+	rec := serve(httptest.NewRequest(http.MethodPut, "/discord", nil))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("code=%d, attendu 405", rec.Code)
+	}
+}
+
+// La sonde de réchauffage (GET) répond 200 sans signature et ne publie rien.
+func TestDiscordSondeRechauffage(t *testing.T) {
+	published := 0
+	publish = func(ctx context.Context, evt drawEvent, eventID, correlationID string) error { published++; return nil }
+	t.Cleanup(func() { publish = publishDraw })
+	rec := serve(httptest.NewRequest(http.MethodGet, "/discord", nil))
+	if rec.Code != http.StatusOK || published != 0 {
+		t.Errorf("code=%d publié=%d, attendu 200 et 0", rec.Code, published)
 	}
 }
 

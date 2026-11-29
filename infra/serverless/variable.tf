@@ -54,3 +54,9 @@ variable "trace_sampling_ratio" {
     error_message = "trace_sampling_ratio doit être compris entre 0 et 1."
   }
 }
+
+variable "warmer_schedule" {
+  description = "Fréquence de la sonde qui garde la gateway éveillée, au format cron (UTC). Mesuré : après 40 minutes d'inactivité, le premier appel prend ~3 s (limite Discord : 3 s) ; après 10 minutes, 0,2 s."
+  type        = string
+  default     = "*/5 * * * *"
+}
