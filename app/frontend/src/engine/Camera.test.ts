@@ -36,11 +36,24 @@ describe('Camera bounds', () => {
 
     it('shrinks the margin continuously as the grid comes into view', () => {
         const height = 800;
-        const fitZoom = height / GRID_SIZE;
-        const c = camera(fitZoom * 1.01, 1000, height);
-        c.pan(0, 1e9);
-        const half = height / c.zoom / 2;
-        // Near the fit zoom the margin is only what separates the view from the whole grid
-        expect(c.y).toBeCloseTo(half - (GRID_SIZE / 2 - half));
+        const fitZoom = height / GRID_SIZE;            // the whole height fits
+        const crossover = (2 * height) / GRID_SIZE;    // from here on, the edge can reach the middle
+        const lowestCenter = (zoom: number) => {
+            const c = camera(zoom, 1000, height);
+            c.pan(0, 1e9);
+            return c.y;
+        };
+
+        expect(lowestCenter(crossover)).toBe(0);
+        expect(lowestCenter(crossover * 4)).toBe(0);
+        expect(lowestCenter(fitZoom)).toBe(GRID_SIZE / 2);
+
+        let previous = lowestCenter(fitZoom);
+        for (let zoom = fitZoom; zoom <= crossover * 1.5; zoom *= 1.002) {
+            const y = lowestCenter(zoom);
+            expect(Math.abs(y - previous)).toBeLessThan(30); // no jump while zooming
+            expect(y).toBeLessThanOrEqual(previous + 1e-6);   // the margin only grows when zooming in
+            previous = y;
+        }
     });
 });
