@@ -4,9 +4,11 @@ import { CHUNK_SIZE, CHUNKS_PER_SIDE, ENV, GRID_SIZE, isInGrid } from '../config
 import { ChunkSync } from '../data/ChunkSync';
 import { FirestorePixelSource } from '../data/FirestorePixelSource';
 import { getDb } from '../data/firebase';
+import { watchRateLimit } from '../data/rateLimitDoc';
 import { watchServerState } from '../data/serverState';
 import { DrawClient } from '../draw/drawClient';
 import { DrawQueue } from '../draw/DrawQueue';
+import { RateBudget } from '../draw/rateBudget';
 import { WebGLEngine } from '../engine';
 import { useUIStore } from '../store';
 import type { ChunkSink, DrawErrorKind, DrawRequest, PixelUpdate } from '../types';
@@ -28,6 +30,8 @@ export class CanvasRuntime {
     private queue: DrawQueue;
     private unsubStore: () => void;
     private unsubServer: () => void;
+    private unsubRateLimit: () => void;
+    private readonly budget = new RateBudget();
     private urlTimer = 0;
     private destroyed = false;
 
@@ -61,6 +65,8 @@ export class CanvasRuntime {
             // Every request makes the proxy call Discord: a bounded backlog keeps a huge
             // brush session from turning into minutes of 503s
             maxQueue: 5_000,
+            // The worker drops pixels beyond the per-minute limit: wait instead of losing them
+            budget: this.budget,
         });
         this.engine.setPendingSource(this.queue);
 
@@ -80,6 +86,8 @@ export class CanvasRuntime {
             if (this.destroyed) return;
             store().setPaused(state.paused);
             this.queue.setHeld(state.paused);
+            this.budget.setDefaultLimit(state.defaultLimit);
+            this.queue.budgetChanged();
             this.engine.setDrawingEnabled(!state.paused);
 
             const previous = this.lastClearedAtMs;
@@ -91,6 +99,16 @@ export class CanvasRuntime {
                 store().pushToast('info', 'La toile a été effacée par un administrateur', { key: 'canvas-cleared' });
             }
         });
+
+        // --- Per-minute budget of this user (ratelimits/{user}) ---
+        const userId = useAuthStore.getState().user?.id;
+        this.unsubRateLimit = userId
+            ? watchRateLimit(userId, (doc) => {
+                if (this.destroyed) return;
+                this.budget.setDoc(doc);
+                this.queue.budgetChanged();
+            })
+            : () => {};
 
         // --- UI store -> engine ---
         const applyState = () => {
@@ -145,6 +163,7 @@ export class CanvasRuntime {
         clearTimeout(this.urlTimer);
         this.unsubStore();
         this.unsubServer();
+        this.unsubRateLimit();
         this.sync?.dispose();
         this.queue.dispose();
         this.engine.destroy();
