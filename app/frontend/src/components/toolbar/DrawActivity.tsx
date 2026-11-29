@@ -1,3 +1,4 @@
+import type { MouseEvent } from 'react';
 import { Check, Loader2, Pause, Timer } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useUIStore } from '../../store';
@@ -8,10 +9,7 @@ import type { DrawWait } from '../../types';
 
 /**
  * Draw queue activity, shown as a strip at the top of the toolbar. It opens and
- * closes by animating its height so the rest of the toolbar never jumps. The counts
- * change several times per second: one line of fixed height, text on the left with
- * fixed-width digits, and "Annuler la file" pinned on the right (its place is kept
- * while it is hidden), so nothing moves under the pointer.
+ * closes by animating its height so the rest of the toolbar never jumps.
  */
 export function DrawActivity() {
     const { queued, inFlight, awaiting, waitingFor, resumeAt, limit } = useUIStore(
@@ -31,17 +29,18 @@ export function DrawActivity() {
     let icon;
     let tone;
     let label;
-    let detail = '';
+    const details: string[] = [];
     if (waitingFor !== null) {
+        const wait = waitMessage(waitingFor, limit, seconds);
         icon = waitingFor === 'limit' ? <Timer size={14} aria-hidden="true" /> : <Pause size={14} aria-hidden="true" />;
         tone = 'font-medium text-amber-300';
-        label = waitMessage(waitingFor, limit, seconds);
-        if (sending > 0) detail = `${countLabel(sending, 'pixel')} en file`;
+        label = wait.label;
+        if (wait.eta) details.push(wait.eta);
+        if (sending > 0) details.push(`${countLabel(sending, 'pixel')} en file`);
     } else if (sending > 0) {
         icon = <Loader2 size={14} className="animate-spin text-indigo-300" aria-hidden="true" />;
         tone = 'text-gray-100';
         label = `Envoi de ${countLabel(sending, 'pixel')}…`;
-        if (awaiting > 0) detail = `${formatCount(awaiting)} à confirmer`;
     } else if (awaiting > 0) {
         icon = <Loader2 size={14} className="animate-spin text-indigo-300" aria-hidden="true" />;
         tone = 'text-gray-100';
@@ -52,7 +51,16 @@ export function DrawActivity() {
         tone = 'text-emerald-300';
         label = 'Envoyé';
     }
+    if (awaiting > 0 && (sending > 0 || waitingFor !== null)) details.push(`${formatCount(awaiting)} à confirmer`);
 
+    const cancel = (e: MouseEvent<HTMLButtonElement>) => {
+        // The button hides once the queue is empty: keep keyboard focus in the toolbar
+        e.currentTarget.closest('section')?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+        canvasCommands.cancelQueuedDraws();
+    };
+
+    // One line of fixed height, the button pinned right with its place kept while hidden:
+    // the counts change several times per second and nothing must move under the pointer
     return (
         <div
             inert={!visible}
@@ -62,19 +70,18 @@ export function DrawActivity() {
             }
         >
             <div className="min-h-0 overflow-hidden">
-                <div className="mb-2 grid h-10 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-gray-700/70 px-2 pb-2 text-xs tabular-nums">
-                    <p className={`flex min-w-0 items-center gap-1.5 ${tone}`}>
+                <div className="mb-2 grid h-8 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-b border-gray-700/70 px-2 pb-2 text-xs tabular-nums">
+                    <p className={`flex min-w-0 items-center gap-1.5 overflow-hidden ${tone}`}>
                         <span className="shrink-0">{icon}</span>
-                        <span className="truncate">
-                            {label}
-                            {detail && <span className="font-normal text-gray-300"> · {detail}</span>}
-                        </span>
+                        <span className="min-w-0 truncate">{label}</span>
+                        {details.length > 0 && (
+                            <span className="shrink-0 font-normal whitespace-nowrap text-gray-300">· {details.join(' · ')}</span>
+                        )}
                     </p>
                     <button
                         type="button"
-                        onClick={() => canvasCommands.cancelQueuedDraws()}
+                        onClick={cancel}
                         disabled={queued === 0}
-                        aria-hidden={queued === 0}
                         className={
                             'rounded-md px-1.5 py-0.5 font-medium whitespace-nowrap text-red-300 underline-offset-2 transition-colors hover:bg-red-500/15 hover:text-red-200 hover:underline ' +
                             (queued === 0 ? 'invisible' : '')
@@ -88,19 +95,19 @@ export function DrawActivity() {
     );
 }
 
-function waitMessage(waitingFor: DrawWait, limit: number, seconds: number): string {
-    const inSeconds = seconds > 0 ? ` dans ${seconds} s` : '';
+function waitMessage(waitingFor: DrawWait, limit: number, seconds: number): { label: string; eta?: string } {
+    const eta = (what: string) => (seconds > 0 ? `${what} dans ${seconds} s` : undefined);
     switch (waitingFor) {
         case 'pause':
-            return 'Dessin en pause';
+            return { label: 'Dessin en pause' };
         case 'limit':
-            if (limit === 0) return 'Dessin bloqué par un administrateur';
-            return `Limite de ${countLabel(limit, 'pixel')} par minute${seconds > 0 ? ` · reprise dans ${seconds} s` : ''}`;
+            if (limit === 0) return { label: 'Dessin bloqué par un administrateur' };
+            return { label: `Limite de ${countLabel(limit, 'pixel')} par minute`, eta: eta('reprise') };
         case 'busy':
-            return `Serveur occupé · nouvel essai${inSeconds}`;
+            return { label: 'Serveur occupé', eta: eta('nouvel essai') };
         case 'offline':
-            return 'Hors ligne';
+            return { label: 'Hors ligne' };
         case 'session':
-            return 'Reconnexion nécessaire';
+            return { label: 'Reconnexion nécessaire' };
     }
 }
