@@ -50,10 +50,10 @@ COMMANDS='[
       {
         "type": 1,
         "name": "ratelimit",
-        "description": "Fixe la limite de pixels par minute d'\''un utilisateur",
+        "description": "Fixe la limite de pixels par minute d'\''un utilisateur, ou de tout le monde sans user",
         "options": [
-          {"type": 6, "name": "user", "description": "Utilisateur concerné", "required": true},
-          {"type": 4, "name": "limit", "description": "Pixels par minute", "required": true, "min_value": 0}
+          {"type": 4, "name": "limit", "description": "Pixels par minute (0 = bloqué)", "required": true, "min_value": 0},
+          {"type": 6, "name": "user", "description": "Utilisateur concerné (vide = limite globale)", "required": false}
         ]
       }
     ]
