@@ -40,6 +40,26 @@ func TestLaLimiteParDefautEstAppliquee(t *testing.T) {
 	}
 }
 
+func TestLaLimiteAppliqueeEstEnregistree(t *testing.T) {
+	s := rateState{Limit: intPtr(5)}
+	feed(&s, 1, at(1), 20)
+	if s.Max != 5 {
+		t.Errorf("Max = %d, attendu la surcharge 5 (le front la lit)", s.Max)
+	}
+	s = rateState{Limit: intPtr(-3)}
+	feed(&s, 1, at(1), 20)
+	if s.Max != 0 {
+		t.Errorf("Max = %d, attendu 0 pour une surcharge négative", s.Max)
+	}
+}
+
+func TestChampsEcritsPourLeFront(t *testing.T) {
+	got := rateState{Window: 7, Count: 3, Max: 5}.fields()
+	if got["window"] != int64(7) || got["count"] != 3 || got["max"] != 5 || len(got) != 3 {
+		t.Errorf("fields() = %v : le front lit window, count et max", got)
+	}
+}
+
 func TestLaMinuteSuivanteRepartDeZero(t *testing.T) {
 	var s rateState
 	feed(&s, 20, at(5), 20)
