@@ -70,6 +70,17 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if found {
+		cleared, err := clearedAt(ctx)
+		if err != nil {
+			logger.Error("config/state illisible", "error", err.Error())
+			http.Error(w, "lecture impossible", http.StatusInternalServerError)
+			return
+		}
+		// un pixel dessiné avant /admin clear compte comme vide
+		found = px.UpdatedAt.After(cleared)
+	}
+
 	resp := pixelResponse{X: x, Y: y, Empty: !found, ColorName: colorName(0)}
 	if found {
 		resp.Color = px.Color

@@ -78,13 +78,14 @@ module "admin_cmd" {
   env = {
     GCP_PROJECT    = var.project_id
     ADMIN_ROLE_IDS = join(",", var.admin_role_ids)
+    SNAPSHOT_TOPIC = google_pubsub_topic.snapshot.name
   }
 
   wait_for   = values(google_project_service.apis)
   depends_on = [google_firestore_database.main]
 }
 
-# admin-cmd écrit config/state (pause)
+# admin-cmd écrit config/state (pause, effacement)
 resource "google_project_iam_member" "admin_cmd_datastore" {
   project = var.project_id
   role    = "roles/datastore.user"
@@ -97,4 +98,11 @@ resource "google_cloud_run_v2_service_iam_member" "push_invokes_admin_cmd" {
   name     = module.admin_cmd.name
   role     = "roles/run.invoker"
   member   = google_service_account.pubsub_push.member
+}
+
+# Après un effacement, admin-cmd demande un snapshot tout de suite (sinon /get attend le planificateur)
+resource "google_pubsub_topic_iam_member" "admin_cmd_snapshot_publisher" {
+  topic  = google_pubsub_topic.snapshot.id
+  role   = "roles/pubsub.publisher"
+  member = module.admin_cmd.service_account_member
 }

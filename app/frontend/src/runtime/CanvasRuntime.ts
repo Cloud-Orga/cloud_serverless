@@ -1,6 +1,6 @@
 import { useAuthStore } from '../auth/store';
 import { currentToken } from '../auth/token';
-import { CHUNK_SIZE, ENV, GRID_SIZE, isInGrid } from '../config';
+import { CHUNK_SIZE, CHUNKS_PER_SIDE, ENV, GRID_SIZE, isInGrid } from '../config';
 import { ChunkSync } from '../data/ChunkSync';
 import { FirestorePixelSource } from '../data/FirestorePixelSource';
 import { getDb } from '../data/firebase';
@@ -21,6 +21,10 @@ const LINK_ZOOM = 20;
 export class CanvasRuntime {
     private engine: WebGLEngine;
     private sync: ChunkSync | null = null;
+    private readonly sink: ChunkSink;
+    /** Clear time the current sync filters on, null until the sync starts */
+    private syncFloorMs: number | null = null;
+    private lastClearedAtMs: number | null = null;
     private queue: DrawQueue;
     private unsubStore: () => void;
     private unsubServer: () => void;
@@ -60,8 +64,8 @@ export class CanvasRuntime {
         });
         this.engine.setPendingSource(this.queue);
 
-        // --- Firestore sync ---
-        const sink: ChunkSink = {
+        // --- Firestore sync (started by the first config/state answer: it needs the last clear) ---
+        this.sink = {
             beginLoad: (cx, cy) => this.engine.beginLoad(cx, cy),
             finishLoad: (cx, cy) => this.engine.finishLoad(cx, cy),
             evict: (cx, cy) => this.engine.evict(cx, cy),
@@ -71,33 +75,21 @@ export class CanvasRuntime {
                 this.queue.confirm(updates);
             },
         };
-        try {
-            this.sync = new ChunkSync(new FirestorePixelSource(getDb()), sink, (stats) => {
-                if (this.destroyed) return;
-                store().setSync(stats);
-                // No confirmation can arrive while the listeners are down: stop the clocks
-                this.queue.setConfirmationsPaused(stats.status === 'offline' || stats.status === 'error');
-            }, {
-                // Longer than the draw queue's 20 s confirmation timeout: a pixel drawn
-                // just before panning away is still confirmed by its chunk's listener
-                lingerMs: 30_000,
-                // Worst Pub/Sub delivery delay before the dead-letter topic: 5 attempts with
-                // 10 s -> 300 s backoff (10 + 20 + 40 + 80 s) plus up to 60 s ack deadline each,
-                // about 450 s. A write that late still falls inside the re-read window.
-                safetyMs: 8 * 60_000,
-            });
-        } catch (e) {
-            const message = e instanceof Error ? e.message : String(e);
-            store().setSync({ ...store().sync, status: 'error', error: message });
-            store().pushToast('error', 'Lecture de la toile impossible', { detail: message, key: 'sync-init' });
-        }
-
         // --- Admin state (config/state) ---
         this.unsubServer = watchServerState((state) => {
             if (this.destroyed) return;
             store().setPaused(state.paused);
             this.queue.setHeld(state.paused);
             this.engine.setDrawingEnabled(!state.paused);
+
+            const previous = this.lastClearedAtMs;
+            this.lastClearedAtMs = state.clearedAtMs;
+            store().setClearedAt(state.clearedAtMs);
+            if (this.syncFloorMs === null || state.clearedAtMs > this.syncFloorMs) this.startSync(state.clearedAtMs);
+            if (previous !== null && state.clearedAtMs > previous) {
+                this.queue.forgetAccepted();
+                store().pushToast('info', 'La toile a été effacée par un administrateur', { key: 'canvas-cleared' });
+            }
         });
 
         // --- UI store -> engine ---
@@ -156,6 +148,47 @@ export class CanvasRuntime {
         this.sync?.dispose();
         this.queue.dispose();
         this.engine.destroy();
+    }
+
+    /**
+     * (Re)creates the chunk sync, reading only pixels newer than the last clear. After a
+     * clear every chunk is dropped and reloaded: the old pixels must disappear.
+     */
+    private startSync(floorMs: number) {
+        if (this.destroyed) return;
+        const restart = this.syncFloorMs !== null;
+        this.syncFloorMs = floorMs;
+        this.sync?.dispose();
+        this.sync = null;
+        if (restart) {
+            for (let cy = 0; cy < CHUNKS_PER_SIDE; cy++) {
+                for (let cx = 0; cx < CHUNKS_PER_SIDE; cx++) this.engine.evict(cx, cy);
+            }
+        }
+
+        const store = useUIStore.getState;
+        try {
+            this.sync = new ChunkSync(new FirestorePixelSource(getDb(), floorMs), this.sink, (stats) => {
+                if (this.destroyed) return;
+                store().setSync(stats);
+                // No confirmation can arrive while the listeners are down: stop the clocks
+                this.queue.setConfirmationsPaused(stats.status === 'offline' || stats.status === 'error');
+            }, {
+                // Longer than the draw queue's 20 s confirmation timeout: a pixel drawn
+                // just before panning away is still confirmed by its chunk's listener
+                lingerMs: 30_000,
+                // Worst Pub/Sub delivery delay before the dead-letter topic: 5 attempts with
+                // 10 s -> 300 s backoff (10 + 20 + 40 + 80 s) plus up to 60 s ack deadline each,
+                // about 450 s. A write that late still falls inside the re-read window.
+                safetyMs: 8 * 60_000,
+            });
+        } catch (e) {
+            const message = e instanceof Error ? e.message : String(e);
+            store().setSync({ ...store().sync, status: 'error', error: message });
+            store().pushToast('error', 'Lecture de la toile impossible', { detail: message, key: 'sync-init' });
+            return;
+        }
+        this.engine.refreshView();
     }
 
     // --- Drawing ---

@@ -81,7 +81,20 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	// 5. Écriture : une panne de la base est temporaire, donc 500 (réessai utile)
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	if err := save(ctx, evt, eventTime(env.Message.Attributes, env.Message.PublishTime)); errors.Is(err, errRateLimited) {
+	at := eventTime(env.Message.Attributes, env.Message.PublishTime)
+	cfg, err := currentConfig(ctx)
+	if err != nil {
+		logger.Error("config/state illisible", "message_id", messageID, "correlation_id", correlationID, "error", err.Error())
+		http.Error(w, "configuration illisible", http.StatusInternalServerError)
+		return
+	}
+	if !at.After(cfg.ClearedAt) {
+		// publié avant /admin clear (réessai tardif, rejeu de la file d'erreurs) : il ne doit pas réapparaître
+		logger.Info("pixel antérieur à l'effacement, ignoré", "message_id", messageID, "correlation_id", correlationID, "x", evt.X, "y", evt.Y)
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if err := save(ctx, evt, at); errors.Is(err, errRateLimited) {
 		// pas une panne : réessayer ne servirait à rien. On acquitte, le pixel est abandonné.
 		logger.Warn("pixel abandonné : limite de débit", "message_id", messageID, "correlation_id", correlationID, "user_id", evt.UserID, "x", evt.X, "y", evt.Y)
 		w.WriteHeader(http.StatusOK)

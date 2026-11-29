@@ -1,14 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
+import { Timestamp } from 'firebase/firestore';
 import { parseServerState } from './serverState';
 
 describe('parseServerState', () => {
-    it('reads the paused flag', () => {
-        expect(parseServerState({ paused: true })).toEqual({ paused: true });
+    it('reads the paused flag and the last clear', () => {
+        expect(parseServerState({ paused: true, cleared_at: Timestamp.fromMillis(1234) })).toEqual({ paused: true, clearedAtMs: 1234 });
     });
 
     it('falls back to the defaults for a missing or malformed document', () => {
-        expect(parseServerState(undefined)).toEqual({ paused: false });
-        expect(parseServerState({ paused: 'yes' })).toEqual({ paused: false });
+        expect(parseServerState(undefined)).toEqual({ paused: false, clearedAtMs: 0 });
+        expect(parseServerState({ paused: 'yes', cleared_at: 'hier' })).toEqual({ paused: false, clearedAtMs: 0 });
     });
 });
 
@@ -27,7 +28,33 @@ describe('watchServerState', () => {
         const { watchServerState: watch } = await import('./serverState');
         const cb = vi.fn();
         watch(cb);
-        expect(cb).toHaveBeenCalledWith({ paused: false });
+        expect(cb).toHaveBeenCalledWith({ paused: false, clearedAtMs: 0 });
+        vi.doUnmock('./firebase');
+        vi.doUnmock('firebase/firestore');
+    });
+});
+
+describe('watchServerState after a clear', () => {
+    it('keeps the last clear when the listener fails later', async () => {
+        vi.resetModules();
+        let observer: { next: (snap: unknown) => void; error: (e: { code: string }) => void } | null = null;
+        vi.doMock('./firebase', () => ({ getDb: () => ({}) }));
+        vi.doMock('firebase/firestore', async (importOriginal) => ({
+            ...(await importOriginal<typeof import('firebase/firestore')>()),
+            doc: () => ({}),
+            onSnapshot: (_ref: unknown, obs: typeof observer) => {
+                observer = obs;
+                return () => {};
+            },
+        }));
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const { Timestamp: Ts } = await import('firebase/firestore');
+        const { watchServerState: watch } = await import('./serverState');
+        const cb = vi.fn();
+        watch(cb);
+        observer!.next({ data: () => ({ paused: true, cleared_at: Ts.fromMillis(42) }) });
+        observer!.error({ code: 'unavailable' });
+        expect(cb).toHaveBeenLastCalledWith({ paused: false, clearedAtMs: 42 });
         vi.doUnmock('./firebase');
         vi.doUnmock('firebase/firestore');
     });

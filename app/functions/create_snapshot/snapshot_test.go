@@ -23,9 +23,10 @@ func TestMain(m *testing.M) {
 // --- doubles ---------------------------------------------------------------------------------------------
 
 type fakeSource struct {
-	pixels []pixel
-	err    error
-	since  []time.Time // seuils reçus, pour vérifier la reprise
+	pixels  []pixel
+	cleared time.Time
+	err     error
+	since   []time.Time // seuils reçus, pour vérifier la reprise
 }
 
 func (f *fakeSource) ChangedSince(_ context.Context, since time.Time, fn func(pixel)) error {
@@ -41,12 +42,15 @@ func (f *fakeSource) ChangedSince(_ context.Context, since time.Time, fn func(pi
 	return nil
 }
 
+func (f *fakeSource) ClearedAt(context.Context) (time.Time, error) { return f.cleared, nil }
+
 type fakeStore struct {
-	tiles   map[string][]byte
-	m       *meta
-	saves   map[string]int
-	metaSet int
-	failOn  string
+	tiles      map[string][]byte
+	m          *meta
+	saves      map[string]int
+	metaSet    int
+	failOn     string
+	failDelete bool
 }
 
 func newStore() *fakeStore { return &fakeStore{tiles: map[string][]byte{}, saves: map[string]int{}} }
@@ -65,6 +69,17 @@ func (s *fakeStore) LoadMeta(context.Context) (meta, bool, error) {
 		return meta{}, false, nil
 	}
 	return *s.m, true, nil
+}
+func (s *fakeStore) DeleteTilesExcept(_ context.Context, keep map[string]bool) error {
+	if s.failDelete {
+		return errors.New("bucket indisponible")
+	}
+	for id := range s.tiles {
+		if !keep[id] {
+			delete(s.tiles, id)
+		}
+	}
+	return nil
 }
 func (s *fakeStore) SaveMeta(_ context.Context, m meta) error {
 	s.m = &m
@@ -367,4 +382,84 @@ func keys(m map[string][]byte) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+func TestEffacementVideLesBlocsEtRepartDeZero(t *testing.T) {
+	pal := palette(t)
+	src := &fakeSource{pixels: []pixel{
+		{X: 1, Y: 1, Color: 2, UpdatedAt: at(1)},
+		{X: 600, Y: 1, Color: 2, UpdatedAt: at(2)},
+	}}
+	store := newStore()
+	if _, err := run(context.Background(), src, store, pal, false, at(5)); err != nil {
+		t.Fatal(err)
+	}
+
+	// effacement à la minute 10, puis un pixel dessiné après
+	src.cleared = at(10)
+	src.pixels = append(src.pixels, pixel{X: 2, Y: 2, Color: 3, UpdatedAt: at(11)})
+	res, err := run(context.Background(), src, store, pal, false, at(12))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Cleared || src.since[len(src.since)-1] != at(10) {
+		t.Errorf("cleared=%v since=%v, attendu une relecture depuis l'effacement", res.Cleared, src.since[len(src.since)-1])
+	}
+	if _, ok := store.tiles["1_0"]; ok {
+		t.Error("le bloc 1_0, sans pixel depuis l'effacement, doit avoir disparu")
+	}
+	if !same(colorAt(t, store, "0_0", 1, 1), color.NRGBA{}) || same(colorAt(t, store, "0_0", 2, 2), color.NRGBA{}) {
+		t.Error("le bloc 0_0 doit contenir seulement le pixel dessiné après l'effacement")
+	}
+	if store.m == nil || !store.m.ClearedAt.Equal(at(10)) || !store.m.UpdatedUntil.Equal(at(11)) {
+		t.Errorf("métadonnées = %+v", store.m)
+	}
+}
+
+func TestEffacementSansNouveauPixelEnregistreLesMetadonnees(t *testing.T) {
+	src := &fakeSource{pixels: []pixel{{X: 1, Y: 1, Color: 2, UpdatedAt: at(1)}}}
+	store := newStore()
+	run(context.Background(), src, store, palette(t), false, at(5))
+
+	src.cleared = at(10)
+	if _, err := run(context.Background(), src, store, palette(t), false, at(12)); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.tiles) != 0 || store.m == nil || !store.m.ClearedAt.Equal(at(10)) || !store.m.UpdatedUntil.Equal(at(10)) {
+		t.Errorf("blocs=%d métadonnées=%+v", len(store.tiles), store.m)
+	}
+
+	// le passage suivant ne réefface pas
+	res, _ := run(context.Background(), src, store, palette(t), false, at(17))
+	if res.Cleared {
+		t.Error("un effacement déjà appliqué ne doit pas être refait")
+	}
+}
+
+func TestEchecDeLEffacementGardeLesNouveauxBlocs(t *testing.T) {
+	pal := palette(t)
+	src := &fakeSource{pixels: []pixel{{X: 600, Y: 1, Color: 2, UpdatedAt: at(1)}}}
+	store := newStore()
+	run(context.Background(), src, store, pal, false, at(5))
+
+	src.cleared = at(10)
+	src.pixels = append(src.pixels, pixel{X: 2, Y: 2, Color: 3, UpdatedAt: at(11)})
+	store.failDelete = true
+	if _, err := run(context.Background(), src, store, pal, false, at(12)); err == nil {
+		t.Fatal("l'échec de la suppression doit être signalé (Pub/Sub réessaie)")
+	}
+	if _, ok := store.tiles["0_0"]; !ok {
+		t.Error("le bloc dessiné après l'effacement doit déjà être écrit")
+	}
+	if store.m.ClearedAt.Equal(at(10)) {
+		t.Error("l'effacement ne doit pas être marqué fait tant que la suppression a échoué")
+	}
+
+	store.failDelete = false
+	if res, err := run(context.Background(), src, store, pal, false, at(17)); err != nil || !res.Cleared {
+		t.Fatalf("le passage suivant doit refaire l'effacement : res=%+v err=%v", res, err)
+	}
+	if _, ok := store.tiles["1_0"]; ok {
+		t.Error("le bloc 1_0 doit être supprimé")
+	}
 }

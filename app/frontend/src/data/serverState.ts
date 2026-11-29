@@ -1,28 +1,37 @@
 import { doc, onSnapshot, type DocumentData } from 'firebase/firestore';
 import { getDb } from './firebase';
+import { timestampToMillis } from './FirestorePixelSource';
 
 /** Admin-controlled state shared by every client: config/state */
 export interface ServerState {
     paused: boolean;
+    /** Last /admin clear (server ms), 0 = never: older pixels count as empty */
+    clearedAtMs: number;
 }
 
-export const DEFAULT_SERVER_STATE: ServerState = { paused: false };
+export const DEFAULT_SERVER_STATE: ServerState = { paused: false, clearedAtMs: 0 };
 
 export function parseServerState(data: DocumentData | undefined): ServerState {
-    return { paused: data?.paused === true };
+    return { paused: data?.paused === true, clearedAtMs: timestampToMillis(data?.cleared_at) };
 }
 
 /**
  * Live config/state. A missing document, or a read refused before the rules are
- * deployed, means the defaults: drawing must never be blocked by a broken listener.
+ * deployed, means "not paused": drawing must never be blocked by a broken listener.
+ * A clear already seen is kept: pixels older than it must not come back.
  */
 export function watchServerState(cb: (state: ServerState) => void): () => void {
+    let clearedAtMs = 0;
     try {
         return onSnapshot(doc(getDb(), 'config', 'state'), {
-            next: (snap) => cb(parseServerState(snap.data())),
+            next: (snap) => {
+                const state = parseServerState(snap.data());
+                clearedAtMs = state.clearedAtMs;
+                cb(state);
+            },
             error: (e) => {
                 console.warn('config/state unreadable', e.code);
-                cb(DEFAULT_SERVER_STATE);
+                cb({ ...DEFAULT_SERVER_STATE, clearedAtMs });
             },
         });
     } catch {

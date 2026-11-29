@@ -456,6 +456,17 @@ describe('scheduler', () => {
         expect(q.stats().paused).toBe(false);
     });
 
+    it('stops waiting for pixels accepted before an admin clear', async () => {
+        const q = make({ initialConcurrency: 2 });
+        q.enqueue(range(2));
+        transport.next(OK);
+        await flush();
+        q.forgetAccepted();
+        expect(q.stats()).toMatchObject({ awaiting: 0, inFlight: 1, unconfirmed: 0 });
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(hooks.onError).not.toHaveBeenCalledWith('unconfirmed', expect.anything(), expect.anything());
+    });
+
     it('spaces request starts by minIntervalMs', async () => {
         const q = make({ initialConcurrency: 5, minIntervalMs: 100 });
         q.enqueue(range(5));

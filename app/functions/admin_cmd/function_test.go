@@ -16,9 +16,21 @@ import (
 var publishedAt = time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
 
 type fakeState struct {
-	paused   bool
-	pausedAt time.Time
-	err      error
+	paused    bool
+	pausedAt  time.Time
+	clearedAt time.Time
+	err       error
+}
+
+func (f *fakeState) SetCleared(_ context.Context, at time.Time) (bool, error) {
+	if f.err != nil {
+		return false, f.err
+	}
+	if f.clearedAt.After(at) {
+		return false, nil
+	}
+	f.clearedAt = at
+	return true, nil
 }
 
 func (f *fakeState) SetPaused(_ context.Context, paused bool, at time.Time) (bool, error) {
@@ -40,7 +52,12 @@ func adminCmd(sub string) adminCommand {
 }
 
 func testDeps(state *fakeState) deps {
-	return deps{state: state, adminRoles: []string{"admin"}, reply: func(context.Context, string, string, string) error { return nil }}
+	return deps{
+		state:      state,
+		adminRoles: []string{"admin"},
+		reply:      func(context.Context, string, string, string) error { return nil },
+		snapshot:   func(context.Context) error { return nil },
+	}
 }
 
 func TestPauseEtReprise(t *testing.T) {
@@ -165,5 +182,48 @@ func TestNewerThan(t *testing.T) {
 				t.Errorf("newerThan = %v, attendu %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestClearDeclencheUnSnapshot(t *testing.T) {
+	state := &fakeState{}
+	d := testDeps(state)
+	snapshots := 0
+	d.snapshot = func(context.Context) error { snapshots++; return nil }
+
+	msg, err := process(context.Background(), d, adminCmd("clear"), publishedAt)
+	if err != nil || msg != "Toile effacée." || !state.clearedAt.Equal(publishedAt) || snapshots != 1 {
+		t.Errorf("msg=%q err=%v clearedAt=%v snapshots=%d", msg, err, state.clearedAt, snapshots)
+	}
+}
+
+func TestClearSansSnapshotResteAppliquee(t *testing.T) {
+	state := &fakeState{}
+	d := testDeps(state)
+	d.snapshot = func(context.Context) error { return errors.New("pubsub indisponible") }
+
+	msg, err := process(context.Background(), d, adminCmd("clear"), publishedAt)
+	if err != nil || state.clearedAt.IsZero() || !strings.Contains(msg, "prochain snapshot") {
+		t.Errorf("msg=%q err=%v clearedAt=%v", msg, err, state.clearedAt)
+	}
+}
+
+func TestClearReessayeApresUnEffacementPlusRecent(t *testing.T) {
+	state := &fakeState{clearedAt: publishedAt.Add(time.Minute)}
+	msg, _ := process(context.Background(), testDeps(state), adminCmd("clear"), publishedAt)
+	if !strings.Contains(msg, "ignorée") || !state.clearedAt.Equal(publishedAt.Add(time.Minute)) {
+		t.Errorf("msg=%q clearedAt=%v", msg, state.clearedAt)
+	}
+}
+
+func TestClearRejoueeRedeclencheLeSnapshot(t *testing.T) {
+	state := &fakeState{clearedAt: publishedAt}
+	d := testDeps(state)
+	snapshots := 0
+	d.snapshot = func(context.Context) error { snapshots++; return nil }
+
+	msg, err := process(context.Background(), d, adminCmd("clear"), publishedAt)
+	if err != nil || msg != "Toile effacée." || snapshots != 1 {
+		t.Errorf("msg=%q err=%v snapshots=%d : une même commande rejouée doit refaire le snapshot", msg, err, snapshots)
 	}
 }

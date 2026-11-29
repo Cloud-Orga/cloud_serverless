@@ -34,11 +34,15 @@ type meta struct {
 	// UpdatedUntil : tout pixel modifié jusqu'à cet instant figure dans les images.
 	UpdatedUntil time.Time `json:"updated_until"`
 	GeneratedAt  time.Time `json:"generated_at"`
+	// ClearedAt : le dernier /admin clear déjà appliqué aux images.
+	ClearedAt time.Time `json:"cleared_at,omitzero"`
 }
 
 type pixelSource interface {
 	// ChangedSince appelle fn pour chaque pixel modifié après since (tous les pixels si since est nul).
 	ChangedSince(ctx context.Context, since time.Time, fn func(pixel)) error
+	// ClearedAt donne l'heure du dernier /admin clear (zéro s'il n'y en a jamais eu).
+	ClearedAt(ctx context.Context) (time.Time, error)
 }
 
 type tileStore interface {
@@ -48,6 +52,8 @@ type tileStore interface {
 	// LoadMeta renvoie false si aucun snapshot n'a encore eu lieu.
 	LoadMeta(ctx context.Context) (meta, bool, error)
 	SaveMeta(ctx context.Context, m meta) error
+	// DeleteTilesExcept supprime les images de blocs absentes de keep.
+	DeleteTilesExcept(ctx context.Context, keep map[string]bool) error
 }
 
 // result : ce qu'un passage a fait, pour les journaux et les tests.
@@ -57,6 +63,7 @@ type result struct {
 	TilesWritten  int
 	PixelsSkipped int
 	Full          bool
+	Cleared       bool
 	UpdatedUntil  time.Time
 	MetaSaved     bool
 }
@@ -71,13 +78,27 @@ func chunkID(x, y int) string {
 func run(ctx context.Context, src pixelSource, store tileStore, pal color.Palette, full bool, now time.Time) (result, error) {
 	res := result{Full: full}
 
-	var since time.Time
 	prev, found, err := store.LoadMeta(ctx)
 	if err != nil {
 		return res, fmt.Errorf("lecture des métadonnées: %w", err)
 	}
+	cleared, err := src.ClearedAt(ctx)
+	if err != nil {
+		return res, fmt.Errorf("lecture de l'effacement: %w", err)
+	}
+	// Nouvel effacement : tout est reconstruit depuis cleared, puis les blocs restés sans pixel sont supprimés
+	clearing := cleared.After(prev.ClearedAt)
+	if clearing {
+		full = true
+		res.Full, res.Cleared = true, true
+	}
+
+	var since time.Time
 	if found && !full {
 		since = prev.UpdatedUntil.Add(-overlap)
+	}
+	if since.Before(cleared) {
+		since = cleared
 	}
 
 	// 1. pixels modifiés, regroupés par bloc
@@ -131,16 +152,34 @@ func run(ctx context.Context, src pixelSource, store tileStore, pal color.Palett
 		res.TilesWritten++
 	}
 
+	// après les écritures : un échec en cours de route ne laisse jamais la grille vide à tort
+	if clearing {
+		keep := make(map[string]bool, len(byChunk))
+		for id := range byChunk {
+			keep[id] = true
+		}
+		if err := store.DeleteTilesExcept(ctx, keep); err != nil {
+			return res, fmt.Errorf("suppression des blocs effacés: %w", err)
+		}
+	}
+
 	// 3. métadonnées : seulement si le seuil avance (chaque écriture crée une version dans le bucket)
 	res.UpdatedUntil = prev.UpdatedUntil
-	if !latest.IsZero() && (latest.After(prev.UpdatedUntil) || full) {
-		res.UpdatedUntil = latest
-		if err := store.SaveMeta(ctx, meta{UpdatedUntil: latest, GeneratedAt: now}); err != nil {
+	if clearing || (!latest.IsZero() && (latest.After(prev.UpdatedUntil) || full)) {
+		res.UpdatedUntil = later(latest, cleared)
+		if err := store.SaveMeta(ctx, meta{UpdatedUntil: res.UpdatedUntil, GeneratedAt: now, ClearedAt: cleared}); err != nil {
 			return res, fmt.Errorf("écriture des métadonnées: %w", err)
 		}
 		res.MetaSaved = true
 	}
 	return res, nil
+}
+
+func later(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 func blankTile(pal color.Palette) *image.Paletted {

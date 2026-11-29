@@ -459,6 +459,12 @@ export class WebGLEngine {
         }, wait);
     }
 
+    /** Reports the current view again, e.g. to a sync layer created after the first report */
+    public refreshView() {
+        this.lastViewKey = '';
+        this.emitView();
+    }
+
     private emitView() {
         if (this.destroyed) return;
         // During a fly-to, ask for the destination right away: loading the areas the
