@@ -14,6 +14,8 @@ import (
 type serverConfig struct {
 	// ClearedAt : tout pixel publié avant compte comme effacé (/admin clear).
 	ClearedAt time.Time
+	// DefaultLimit : limite globale posée par /admin ratelimit sans utilisateur ; nil = RATE_LIMIT_PER_MINUTE.
+	DefaultLimit *int
 }
 
 var (
@@ -40,9 +42,21 @@ func readConfigFirestore(ctx context.Context) (serverConfig, error) {
 	if err != nil {
 		return serverConfig{}, err
 	}
+	return parseConfig(snap.Data()), nil
+}
+
+func parseConfig(data map[string]any) serverConfig {
 	var cfg serverConfig
-	cfg.ClearedAt, _ = snap.Data()["cleared_at"].(time.Time)
-	return cfg, nil
+	cfg.ClearedAt, _ = data["cleared_at"].(time.Time)
+	switch n := data["default_limit"].(type) {
+	case int64:
+		limit := int(n)
+		cfg.DefaultLimit = &limit
+	case float64: // écrit à la main dans la console Firestore
+		limit := int(n)
+		cfg.DefaultLimit = &limit
+	}
+	return cfg
 }
 
 // currentConfig renvoie une erreur si config/state est illisible : le message sera réessayé.

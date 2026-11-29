@@ -73,3 +73,43 @@ func TestPixelPublieALHeureDeLEffacementIgnore(t *testing.T) {
 		t.Errorf("statut=%d écritures=%d, attendu ignoré (comme les lecteurs, qui filtrent updated_at > cleared_at)", rec.Code, saved.calls)
 	}
 }
+
+func TestLimiteGlobale(t *testing.T) {
+	t.Setenv("RATE_LIMIT_PER_MINUTE", "20")
+	if got := defaultLimit(serverConfig{}); got != 20 {
+		t.Errorf("sans limite globale : %d, attendu RATE_LIMIT_PER_MINUTE (20)", got)
+	}
+	thirty, negative := 30, -5
+	if got := defaultLimit(serverConfig{DefaultLimit: &thirty}); got != 30 {
+		t.Errorf("limite globale 30 : %d", got)
+	}
+	if got := defaultLimit(serverConfig{DefaultLimit: &negative}); got != 0 {
+		t.Errorf("limite globale négative : %d, attendu 0", got)
+	}
+}
+
+func TestParseConfig(t *testing.T) {
+	at := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	cfg := parseConfig(map[string]any{"cleared_at": at, "default_limit": int64(30)})
+	if !cfg.ClearedAt.Equal(at) || cfg.DefaultLimit == nil || *cfg.DefaultLimit != 30 {
+		t.Errorf("parseConfig = %+v", cfg)
+	}
+	if cfg := parseConfig(map[string]any{"default_limit": float64(12)}); cfg.DefaultLimit == nil || *cfg.DefaultLimit != 12 {
+		t.Errorf("une limite saisie en nombre décimal doit être lue : %+v", cfg)
+	}
+	if cfg := parseConfig(map[string]any{"default_limit": "30"}); cfg.DefaultLimit != nil {
+		t.Errorf("une limite illisible doit être ignorée : %+v", cfg)
+	}
+}
+
+func TestLimiteGlobaleAppliqueeMalgreLeCacheDeLUtilisateur(t *testing.T) {
+	resetLimitCache()
+	t.Cleanup(resetLimitCache)
+	read := func(context.Context, string) (*int, error) { return nil, nil }
+	if got, _ := userLimit(context.Background(), read, "u", 20); got != 20 {
+		t.Fatalf("limite = %d, attendu 20", got)
+	}
+	if got, _ := userLimit(context.Background(), read, "u", 5); got != 5 {
+		t.Errorf("limite = %d : une nouvelle limite globale doit s'appliquer sans attendre le cache", got)
+	}
+}

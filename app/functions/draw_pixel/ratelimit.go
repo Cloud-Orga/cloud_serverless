@@ -15,7 +15,7 @@ import (
 )
 
 // defaultPerMinute : valeur du sujet (« par exemple 20 pixels par minute »). Réglable par RATE_LIMIT_PER_MINUTE,
-// et par utilisateur (champ limit du document, que la commande /admin ratelimit écrira).
+// puis par /admin ratelimit : pour tous (config/state.default_limit) ou pour un utilisateur (champ limit du document).
 const defaultPerMinute = 20
 
 var errRateLimited = errors.New("limite de débit atteinte")
@@ -51,6 +51,14 @@ func (s rateState) effectiveLimit(def int) int {
 // fields : ce que savePixelCounted écrit ; les noms sont le contrat avec le front.
 func (s rateState) fields() map[string]any {
 	return map[string]any{"window": s.Window, "count": s.Count, "max": s.Max}
+}
+
+// defaultLimit : la limite globale de config/state si un admin l'a posée, sinon RATE_LIMIT_PER_MINUTE.
+func defaultLimit(cfg serverConfig) int {
+	if cfg.DefaultLimit != nil {
+		return max(*cfg.DefaultLimit, 0)
+	}
+	return perMinuteDefault()
 }
 
 // next décide du sort d'un pixel publié à l'instant at, et renvoie le nouvel état.

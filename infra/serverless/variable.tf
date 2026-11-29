@@ -34,7 +34,7 @@ variable "snapshot_schedule" {
 }
 
 variable "rate_limit_per_minute" {
-  description = "Pixels par minute et par utilisateur. Le sujet donne 20 en exemple, mais un trait de pinceau envoie un pixel par requête et dépasse vite ce quota (les pixels refusés sont abandonnés sans prévenir le front). 20000 laisse dessiner librement ; la limite se règle par utilisateur avec le champ limit de ratelimits/<utilisateur>."
+  description = "Pixels par minute et par utilisateur. Le sujet donne 20 en exemple, mais un trait de pinceau envoie un pixel par requête et dépasse vite ce quota (les pixels refusés sont abandonnés sans prévenir le front). 20000 laisse dessiner librement ; /admin ratelimit la change pour tous ou pour un utilisateur."
   type        = number
   default     = 20000
 

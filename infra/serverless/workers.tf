@@ -15,7 +15,7 @@ module "draw_pixel" {
     GCP_PROJECT  = var.project_id
     PALETTE_JSON = local.palette_json
 
-    # Pixels par minute et par utilisateur (surchargeable par utilisateur : champ limit de ratelimits/{user})
+    # Pixels par minute et par utilisateur, tant que /admin ratelimit n'a pas posé de limite globale ou individuelle
     RATE_LIMIT_PER_MINUTE = tostring(var.rate_limit_per_minute)
   }
 
@@ -85,7 +85,7 @@ module "admin_cmd" {
   depends_on = [google_firestore_database.main]
 }
 
-# admin-cmd écrit config/state (pause, effacement)
+# admin-cmd écrit config/state (pause, effacement, limite globale) et les limites des utilisateurs
 resource "google_project_iam_member" "admin_cmd_datastore" {
   project = var.project_id
   role    = "roles/datastore.user"

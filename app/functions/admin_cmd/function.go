@@ -39,6 +39,8 @@ type adminCommand struct {
 type stateStore interface {
 	SetPaused(ctx context.Context, paused bool, at time.Time) (bool, error)
 	SetCleared(ctx context.Context, at time.Time) (bool, error)
+	SetDefaultLimit(ctx context.Context, limit int, at time.Time) (bool, error)
+	SetUserLimit(ctx context.Context, user string, limit int, at time.Time) (bool, error)
 }
 
 type deps struct {
@@ -149,7 +151,48 @@ func process(ctx context.Context, d deps, cmd adminCommand, at time.Time) (strin
 			return "Toile effacée. L'image de /get sera vide au prochain snapshot (5 minutes au plus).", nil
 		}
 		return "Toile effacée.", nil
+	case "ratelimit":
+		return setLimit(ctx, d, a, at)
 	default:
 		return "Sous-commande inconnue : " + a.Name + ".", nil
+	}
+}
+
+// unlimitedFrom : même seuil que draw-pixel, au-delà duquel les pixels ne sont plus comptés.
+const unlimitedFrom = 20000
+
+// setLimit : avec user, la limite de cet utilisateur ; sans, la limite globale.
+func setLimit(ctx context.Context, d deps, a action, at time.Time) (string, error) {
+	if a.Limit == nil || *a.Limit < 0 {
+		return "Commande invalide : limit doit être un entier positif ou nul.", nil
+	}
+	limit := *a.Limit
+
+	var applied bool
+	var err error
+	who := "Limite par défaut"
+	if a.User != "" {
+		applied, err = d.state.SetUserLimit(ctx, a.User, limit, at)
+		who = "Limite de <@" + a.User + ">"
+	} else {
+		applied, err = d.state.SetDefaultLimit(ctx, limit, at)
+	}
+	if err != nil {
+		return "", fmt.Errorf("ratelimit: %w", err)
+	}
+	if !applied {
+		return "Commande ignorée : une limite plus récente a déjà été appliquée.", nil
+	}
+	return fmt.Sprintf("%s : %s. Prise en compte en moins de 10 secondes.", who, describeLimit(limit)), nil
+}
+
+func describeLimit(limit int) string {
+	switch {
+	case limit == 0:
+		return "dessin bloqué"
+	case limit >= unlimitedFrom:
+		return "illimitée"
+	default:
+		return fmt.Sprintf("%d pixels par minute", limit)
 	}
 }

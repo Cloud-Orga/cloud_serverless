@@ -47,14 +47,19 @@ func saveFirestore(ctx context.Context, evt drawEvent, at time.Time) error {
 	}
 	ref := c.Collection("pixels").Doc(fmt.Sprintf("%d_%d", evt.X, evt.Y))
 
-	limit, err := userLimit(ctx, readLimitFirestore, evt.UserID, perMinuteDefault())
+	cfg, err := currentConfig(ctx)
+	if err != nil {
+		return fmt.Errorf("config/state: %w", err)
+	}
+	def := defaultLimit(cfg)
+	limit, err := userLimit(ctx, readLimitFirestore, evt.UserID, def)
 	if err != nil {
 		return fmt.Errorf("limite de l'utilisateur: %w", err)
 	}
 	if limit >= unlimitedFrom {
 		return savePixel(ctx, c, ref, evt, at)
 	}
-	return savePixelCounted(ctx, c, ref, c.Collection("ratelimits").Doc(evt.UserID), evt, at)
+	return savePixelCounted(ctx, c, ref, c.Collection("ratelimits").Doc(evt.UserID), evt, at, def)
 }
 
 // pixelIsStale dit si un pixel déjà écrit est plus récent que le message (le message n'a alors plus d'effet).
@@ -95,7 +100,7 @@ func savePixel(ctx context.Context, c *firestore.Client, ref *firestore.Document
 }
 
 // savePixelCounted : le pixel et le compteur de l'utilisateur, dans la même transaction.
-func savePixelCounted(ctx context.Context, c *firestore.Client, ref, rlRef *firestore.DocumentRef, evt drawEvent, at time.Time) error {
+func savePixelCounted(ctx context.Context, c *firestore.Client, ref, rlRef *firestore.DocumentRef, evt drawEvent, at time.Time, def int) error {
 	// limited est remis à zéro à chaque tentative : la transaction peut être rejouée en cas de contention
 	var limited bool
 	err := c.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
@@ -125,7 +130,7 @@ func savePixelCounted(ctx context.Context, c *firestore.Client, ref, rlRef *fire
 			return nil
 		}
 
-		next, ok := state.next(at, perMinuteDefault())
+		next, ok := state.next(at, def)
 		if !ok {
 			limited = true
 			return nil // rien n'est écrit : ni le pixel, ni le compteur

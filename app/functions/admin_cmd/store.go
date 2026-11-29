@@ -34,19 +34,31 @@ func (s firestoreState) ref() *firestore.DocumentRef {
 // SetPaused et SetCleared n'écrivent que si la commande est plus récente que la précédente du même type :
 // Pub/Sub peut livrer un /admin pause réessayé après le /admin resume qui l'a suivi.
 func (s firestoreState) SetPaused(ctx context.Context, paused bool, at time.Time) (bool, error) {
-	return s.setIfNewer(ctx, "paused_at", at, map[string]any{"paused": paused, "paused_at": at})
+	return s.setIfNewer(ctx, s.ref(), "paused_at", at, map[string]any{"paused": paused, "paused_at": at})
 }
 
 // SetCleared enregistre l'heure de l'effacement : tout pixel plus ancien compte comme vide.
 func (s firestoreState) SetCleared(ctx context.Context, at time.Time) (bool, error) {
-	return s.setIfNewer(ctx, "cleared_at", at, map[string]any{"cleared_at": at})
+	return s.setIfNewer(ctx, s.ref(), "cleared_at", at, map[string]any{"cleared_at": at})
 }
 
-func (s firestoreState) setIfNewer(ctx context.Context, field string, at time.Time, data map[string]any) (bool, error) {
+// SetDefaultLimit fixe la limite de tous les utilisateurs sans surcharge.
+func (s firestoreState) SetDefaultLimit(ctx context.Context, limit int, at time.Time) (bool, error) {
+	return s.setIfNewer(ctx, s.ref(), "default_limit_at", at, map[string]any{"default_limit": limit, "default_limit_at": at})
+}
+
+// SetUserLimit fixe la surcharge d'un utilisateur. max est réécrit aussitôt pour que le front de cet utilisateur
+// voie la nouvelle limite sans attendre son prochain pixel ; window et count appartiennent à draw-pixel.
+func (s firestoreState) SetUserLimit(ctx context.Context, user string, limit int, at time.Time) (bool, error) {
+	ref := s.c.Collection("ratelimits").Doc(user)
+	return s.setIfNewer(ctx, ref, "limit_at", at, map[string]any{"limit": limit, "max": limit, "limit_at": at})
+}
+
+func (s firestoreState) setIfNewer(ctx context.Context, ref *firestore.DocumentRef, field string, at time.Time, data map[string]any) (bool, error) {
 	applied := false
 	err := s.c.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
 		applied = false
-		snap, err := tx.Get(s.ref())
+		snap, err := tx.Get(ref)
 		if err != nil && status.Code(err) != codes.NotFound {
 			return err
 		}
@@ -58,7 +70,7 @@ func (s firestoreState) setIfNewer(ctx context.Context, field string, at time.Ti
 			return nil
 		}
 		applied = true
-		return tx.Set(s.ref(), data, firestore.MergeAll)
+		return tx.Set(ref, data, firestore.MergeAll)
 	})
 	return applied, err
 }
