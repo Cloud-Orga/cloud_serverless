@@ -26,14 +26,16 @@ func TestPauseGardeeEnCache(t *testing.T) {
 	reads := 0
 	now := fakePause(t, func(context.Context) (bool, error) { reads++; return true, nil })
 
-	if !isPaused(context.Background()) || !isPaused(context.Background()) {
-		t.Fatal("la pause devrait être lue")
+	for range 2 {
+		if paused, err := isPaused(context.Background()); err != nil || !paused {
+			t.Fatalf("paused=%v err=%v, attendu la pause", paused, err)
+		}
 	}
 	if reads != 1 {
 		t.Errorf("lectures = %d, attendu 1 tant que le cache est valide", reads)
 	}
 	*now = now.Add(pauseTTL)
-	isPaused(context.Background())
+	_, _ = isPaused(context.Background())
 	if reads != 2 {
 		t.Errorf("lectures = %d, attendu une relecture après pauseTTL", reads)
 	}
@@ -48,11 +50,26 @@ func TestPauseGardeLaDerniereValeurSiFirestoreEchoue(t *testing.T) {
 		return true, nil
 	})
 
-	isPaused(context.Background())
+	_, _ = isPaused(context.Background())
 	fail = true
 	*now = now.Add(pauseTTL)
-	if !isPaused(context.Background()) {
-		t.Error("une panne de lecture ne doit pas lever la pause")
+	if paused, err := isPaused(context.Background()); err != nil || !paused {
+		t.Errorf("paused=%v err=%v : une panne de lecture ne doit pas lever la pause", paused, err)
+	}
+}
+
+func TestPauseInconnueAuDemarrage(t *testing.T) {
+	fakePause(t, func(context.Context) (bool, error) { return false, errors.New("firestore indisponible") })
+	if _, err := isPaused(context.Background()); err == nil {
+		t.Error("sans valeur connue, une panne doit être signalée plutôt qu'ignorer une pause")
+	}
+}
+
+func TestDessinWebIndisponibleSiLaPauseEstIllisible(t *testing.T) {
+	utilisateurConnecte(t)
+	fakePause(t, func(context.Context) (bool, error) { return false, errors.New("firestore indisponible") })
+	if rec := do(http.MethodPost, validBody, ""); rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("statut = %d, attendu 503", rec.Code)
 	}
 }
 

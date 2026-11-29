@@ -18,9 +18,11 @@ var (
 	pauseTTL = 5 * time.Second
 	pauseNow = time.Now
 
-	pauseMu      sync.Mutex
-	pauseValue   bool
-	pauseExpires time.Time
+	pauseMu         sync.Mutex
+	pauseValue      bool
+	pauseLoaded     bool
+	pauseRefreshing bool
+	pauseExpires    time.Time
 
 	// readPaused est une variable pour que les tests remplacent Firestore.
 	readPaused = readPausedFirestore
@@ -53,32 +55,43 @@ func readPausedFirestore(ctx context.Context) (bool, error) {
 	return paused, nil
 }
 
-// isPaused garde la dernière valeur connue si Firestore ne répond pas : une panne de lecture
-// ne doit ni bloquer tout le monde, ni lever une pause en cours.
-func isPaused(ctx context.Context) bool {
+// isPaused lit la pause hors du verrou : une seule requête rafraîchit le cache pendant que les autres
+// gardent la dernière valeur. Sans aucune valeur connue (démarrage pendant une panne), elle renvoie
+// une erreur plutôt que d'ignorer une pause en cours.
+func isPaused(ctx context.Context) (bool, error) {
 	pauseMu.Lock()
-	defer pauseMu.Unlock()
-
 	now := pauseNow()
-	if now.Before(pauseExpires) {
-		return pauseValue
+	if pauseLoaded && (now.Before(pauseExpires) || pauseRefreshing) {
+		v := pauseValue
+		pauseMu.Unlock()
+		return v, nil
 	}
+	pauseRefreshing = true
+	pauseMu.Unlock()
+
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	paused, err := readPaused(ctx)
+
+	pauseMu.Lock()
+	defer pauseMu.Unlock()
+	pauseRefreshing = false
 	if err != nil {
-		logger.Warn("état de pause illisible, dernière valeur gardée", "error", err.Error())
-	} else {
-		pauseValue = paused
+		logger.Warn("état de pause illisible", "error", err.Error())
+		if !pauseLoaded {
+			return false, err
+		}
+		pauseExpires = now.Add(pauseTTL)
+		return pauseValue, nil
 	}
-	pauseExpires = now.Add(pauseTTL)
-	return pauseValue
+	pauseValue, pauseLoaded, pauseExpires = paused, true, now.Add(pauseTTL)
+	return paused, nil
 }
 
 func resetPauseCache() {
 	pauseMu.Lock()
 	defer pauseMu.Unlock()
-	pauseValue, pauseExpires = false, time.Time{}
+	pauseValue, pauseLoaded, pauseRefreshing, pauseExpires = false, false, false, time.Time{}
 }
 
 func init() {
@@ -86,5 +99,5 @@ func init() {
 		return
 	}
 	// préchauffe le client Firestore : Discord n'accorde que 3 secondes à la première commande
-	go isPaused(context.Background())
+	go func() { _, _ = isPaused(context.Background()) }()
 }

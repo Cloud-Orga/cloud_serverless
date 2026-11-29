@@ -165,7 +165,12 @@ func handleDiscordDraw(w http.ResponseWriter, r *http.Request, it interaction, c
 		discordReply(w, msg, true)
 		return
 	}
-	if isPaused(r.Context()) {
+	paused, err := isPaused(r.Context())
+	if err != nil {
+		discordReply(w, "Impossible d'envoyer le pixel, réessayez.", true)
+		return
+	}
+	if paused {
 		logger.Info("draw refusé : pause", "correlation_id", correlationID, "user_id", it.userID())
 		discordReply(w, "Le dessin est en pause.", true)
 		return
