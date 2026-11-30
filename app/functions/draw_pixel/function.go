@@ -101,8 +101,26 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	// 5. Écriture : une panne de la base est temporaire, donc 500 (réessai utile)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	at := eventTime(env.Message.Attributes, env.Message.PublishTime)
+	cfg, err := currentConfig(ctx)
+	if err != nil {
+		inst.recordProcessed(ctx, outcomeError)
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "configuration illisible")
+		logger.ErrorContext(ctx, "config/state illisible", "message_id", messageID, "correlation_id", correlationID, "error", err.Error())
+		http.Error(w, "configuration illisible", http.StatusInternalServerError)
+		return
+	}
+	if !at.After(cfg.ClearedAt) {
+		// publié avant /admin clear (réessai tardif, rejeu de la file d'erreurs) : il ne doit pas réapparaître
+		inst.recordProcessed(ctx, outcomeCleared)
+		span.SetAttributes(attribute.String("pixel.outcome", outcomeCleared))
+		logger.InfoContext(ctx, "pixel antérieur à l'effacement, ignoré", "message_id", messageID, "correlation_id", correlationID, "x", evt.X, "y", evt.Y)
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 	started := time.Now()
-	err := save(ctx, evt, eventTime(env.Message.Attributes, env.Message.PublishTime))
+	err = save(ctx, evt, at)
 	inst.writeTime.Record(ctx, time.Since(started).Seconds())
 	if errors.Is(err, errRateLimited) {
 		// pas une panne : réessayer ne servirait à rien. On acquitte, le pixel est abandonné.

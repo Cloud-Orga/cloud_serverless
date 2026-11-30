@@ -54,6 +54,7 @@ export class WebGLEngine {
 
     // Tool state (mirrors the UI store)
     private tool: Tool = 'select';
+    private drawingEnabled = true;
     private colorId = 1;
     private brushSize = 1;
     private brushShape: BrushShape = 'square';
@@ -110,7 +111,7 @@ export class WebGLEngine {
             onTap: (x, y) => this.tapAt(x, y),
             onHover: (x, y) => this.hover(x, y),
             onLeave: () => this.setHoverPixel(null),
-            canStroke: () => this.camera.zoom >= MIN_PAINT_ZOOM,
+            canStroke: () => this.canPaint(),
             onStrokeStart: (x, y) => this.stroke(x, y, true),
             onStrokeMove: (x, y) => this.stroke(x, y, false),
             onStrokeEnd: () => {
@@ -201,6 +202,19 @@ export class WebGLEngine {
         this.input.setMode(tool === 'brush' ? 'brush' : 'select');
         this.updateCursor();
         this.invalidateCursorLayer();
+    }
+
+    /** Disabled while an admin pauses drawing: the brush pans instead */
+    public setDrawingEnabled(enabled: boolean) {
+        if (enabled === this.drawingEnabled) return;
+        this.drawingEnabled = enabled;
+        this.strokeLast = null;
+        this.updateCursor();
+        this.invalidateCursorLayer();
+    }
+
+    private canPaint(): boolean {
+        return this.drawingEnabled && this.camera.zoom >= MIN_PAINT_ZOOM;
     }
 
     public setColor(colorId: number) {
@@ -356,7 +370,7 @@ export class WebGLEngine {
 
         if (this.tool === 'brush') {
             // Footprint preview under the pointer (hidden while panning or too far out to paint)
-            if (hover && !this.panning && this.camera.zoom >= MIN_PAINT_ZOOM) {
+            if (hover && !this.panning && this.canPaint()) {
                 const offsets = brushOffsets(this.brushSize, this.brushShape);
                 for (let i = 0; i < offsets.length; i += 2) {
                     const x = hover.x + offsets[i], y = hover.y + offsets[i + 1];
@@ -445,6 +459,12 @@ export class WebGLEngine {
         }, wait);
     }
 
+    /** Reports the current view again, e.g. to a sync layer created after the first report */
+    public refreshView() {
+        this.lastViewKey = '';
+        this.emitView();
+    }
+
     private emitView() {
         if (this.destroyed) return;
         // During a fly-to, ask for the destination right away: loading the areas the
@@ -500,7 +520,7 @@ export class WebGLEngine {
     }
 
     private stroke(sx: number, sy: number, start: boolean) {
-        if (this.tool !== 'brush') return;
+        if (this.tool !== 'brush' || !this.drawingEnabled) return;
         const world = this.camera.screenToWorld(sx, sy);
         const p = { x: Math.floor(world.x), y: Math.floor(world.y) };
         const from = start ? null : this.strokeLast;
@@ -530,7 +550,7 @@ export class WebGLEngine {
     private updateCursor() {
         const cursor = this.panning ? 'grabbing'
             : this.tool !== 'brush' ? 'default'
-            : this.camera.zoom >= MIN_PAINT_ZOOM ? 'crosshair' : 'grab';
+            : this.canPaint() ? 'crosshair' : 'grab';
         if (this.canvas.style.cursor !== cursor) this.canvas.style.cursor = cursor;
     }
 

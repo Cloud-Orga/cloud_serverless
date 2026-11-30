@@ -79,10 +79,13 @@ export function toPixelDoc(data: DocumentData, allowed: ReadonlySet<number> | nu
 export class FirestorePixelSource implements PixelSource {
     private readonly db: Firestore;
     private readonly pixels: CollectionReference<DocumentData>;
+    /** Last /admin clear (server ms): older docs are never read, they count as empty */
+    private readonly floorMs: number;
 
-    constructor(db: Firestore) {
+    constructor(db: Firestore, floorMs = 0) {
         this.db = db;
         this.pixels = collection(db, 'pixels');
+        this.floorMs = Number.isFinite(floorMs) ? Math.max(0, floorMs) : 0;
     }
 
     async fetchPage(chunkIds: readonly string[], cursor: PageCursor | null, pageSize: number): Promise<PixelPage> {
@@ -91,11 +94,9 @@ export class FirestorePixelSource implements PixelSource {
         // updated_at then document id: a total order, so the cursor never skips
         // docs sharing the same updated_at. Served by the (chunk, updated_at) index,
         // whose implicit last field is __name__ ASC.
-        const constraints: QueryConstraint[] = [
-            where('chunk', 'in', uniqueIds(chunkIds)),
-            orderBy('updated_at'),
-            orderBy(documentId()),
-        ];
+        const constraints: QueryConstraint[] = [where('chunk', 'in', uniqueIds(chunkIds))];
+        if (this.floorMs > 0) constraints.push(where('updated_at', '>', Timestamp.fromMillis(this.floorMs)));
+        constraints.push(orderBy('updated_at'), orderBy(documentId()));
         if (cursor !== null && cursor !== undefined) constraints.push(startAfter(cursor as QueryDocumentSnapshot));
         constraints.push(limit(pageSize));
 
@@ -118,7 +119,7 @@ export class FirestorePixelSource implements PixelSource {
 
     listen(chunkIds: readonly string[], sinceMs: number, handlers: ListenHandlers): () => void {
         const allowed = parseChunkIds(chunkIds);
-        const since = Timestamp.fromMillis(Number.isFinite(sinceMs) ? Math.max(0, sinceMs) : 0);
+        const since = Timestamp.fromMillis(Math.max(this.floorMs, Number.isFinite(sinceMs) ? sinceMs : 0));
         const q = query(this.pixels, where('chunk', 'in', uniqueIds(chunkIds)), where('updated_at', '>', since));
         let initial = true;
         // includeMetadataChanges: fromCache flips (offline <-> in sync) arrive as

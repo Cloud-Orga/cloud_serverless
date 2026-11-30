@@ -15,6 +15,7 @@ const (
 	outcomeRateLimited = "rate_limited" // pixel abandonné par la limite de débit
 	outcomeInvalid     = "invalid"      // message refusé (validation)
 	outcomeError       = "error"        // échec d'écriture : le message sera réessayé
+	outcomeCleared     = "cleared"      // publié avant un /admin clear : ignoré
 )
 
 // instruments : les mesures de l'application. Elles s'ajoutent à celles de la plateforme (Cloud Run, Pub/Sub).

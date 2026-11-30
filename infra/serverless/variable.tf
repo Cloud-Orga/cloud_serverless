@@ -34,7 +34,7 @@ variable "snapshot_schedule" {
 }
 
 variable "rate_limit_per_minute" {
-  description = "Pixels par minute et par utilisateur. Le sujet donne 20 en exemple, mais un trait de pinceau envoie un pixel par requête et dépasse vite ce quota (les pixels refusés sont abandonnés sans prévenir le front). 20000 laisse dessiner librement ; la limite se règle par utilisateur avec le champ limit de ratelimits/<utilisateur>."
+  description = "Pixels par minute et par utilisateur. Le sujet donne 20 en exemple, mais un trait de pinceau envoie un pixel par requête et dépasse vite ce quota (les pixels refusés sont abandonnés sans prévenir le front). 20000 laisse dessiner librement ; /admin ratelimit la change pour tous ou pour un utilisateur."
   type        = number
   default     = 20000
 
@@ -59,4 +59,10 @@ variable "warmer_schedule" {
   description = "Fréquence de la sonde qui garde la gateway éveillée, au format cron (UTC). Mesuré : après 40 minutes d'inactivité, le premier appel prend ~3 s (limite Discord : 3 s) ; après 10 minutes, 0,2 s."
   type        = string
   default     = "*/5 * * * *"
+}
+
+variable "admin_role_ids" {
+  description = "Identifiants des rôles Discord autorisés à lancer /admin. Vide = personne n'est admin."
+  type        = list(string)
+  default     = []
 }

@@ -1,11 +1,14 @@
 import { useAuthStore } from '../auth/store';
 import { currentToken } from '../auth/token';
-import { CHUNK_SIZE, ENV, GRID_SIZE, isInGrid } from '../config';
+import { CHUNK_SIZE, CHUNKS_PER_SIDE, ENV, GRID_SIZE, isInGrid } from '../config';
 import { ChunkSync } from '../data/ChunkSync';
 import { FirestorePixelSource } from '../data/FirestorePixelSource';
 import { getDb } from '../data/firebase';
+import { watchRateLimit } from '../data/rateLimitDoc';
+import { watchServerState } from '../data/serverState';
 import { DrawClient } from '../draw/drawClient';
 import { DrawQueue } from '../draw/DrawQueue';
+import { RateBudget } from '../draw/rateBudget';
 import { WebGLEngine } from '../engine';
 import { useUIStore } from '../store';
 import type { ChunkSink, DrawErrorKind, DrawRequest, PixelUpdate } from '../types';
@@ -20,8 +23,15 @@ const LINK_ZOOM = 20;
 export class CanvasRuntime {
     private engine: WebGLEngine;
     private sync: ChunkSync | null = null;
+    private readonly sink: ChunkSink;
+    /** Clear time the current sync filters on, null until the sync starts */
+    private syncFloorMs: number | null = null;
+    private lastClearedAtMs: number | null = null;
     private queue: DrawQueue;
     private unsubStore: () => void;
+    private unsubServer: () => void;
+    private unsubRateLimit: () => void;
+    private readonly budget = new RateBudget();
     private urlTimer = 0;
     private destroyed = false;
 
@@ -55,11 +65,13 @@ export class CanvasRuntime {
             // Every request makes the proxy call Discord: a bounded backlog keeps a huge
             // brush session from turning into minutes of 503s
             maxQueue: 5_000,
+            // The worker drops pixels beyond the per-minute limit: wait instead of losing them
+            budget: this.budget,
         });
         this.engine.setPendingSource(this.queue);
 
-        // --- Firestore sync ---
-        const sink: ChunkSink = {
+        // --- Firestore sync (started by the first config/state answer: it needs the last clear) ---
+        this.sink = {
             beginLoad: (cx, cy) => this.engine.beginLoad(cx, cy),
             finishLoad: (cx, cy) => this.engine.finishLoad(cx, cy),
             evict: (cx, cy) => this.engine.evict(cx, cy),
@@ -69,26 +81,34 @@ export class CanvasRuntime {
                 this.queue.confirm(updates);
             },
         };
-        try {
-            this.sync = new ChunkSync(new FirestorePixelSource(getDb()), sink, (stats) => {
+        // --- Admin state (config/state) ---
+        this.unsubServer = watchServerState((state) => {
+            if (this.destroyed) return;
+            store().setPaused(state.paused);
+            this.queue.setHeld(state.paused);
+            this.budget.setDefaultLimit(state.defaultLimit);
+            this.queue.budgetChanged();
+            this.engine.setDrawingEnabled(!state.paused);
+
+            const previous = this.lastClearedAtMs;
+            this.lastClearedAtMs = state.clearedAtMs;
+            store().setClearedAt(state.clearedAtMs);
+            if (this.syncFloorMs === null || state.clearedAtMs > this.syncFloorMs) this.startSync(state.clearedAtMs);
+            if (previous !== null && state.clearedAtMs > previous) {
+                this.queue.forgetAccepted();
+                store().pushToast('info', 'La toile a été effacée par un administrateur', { key: 'canvas-cleared' });
+            }
+        });
+
+        // --- Per-minute budget of this user (ratelimits/{user}) ---
+        const userId = useAuthStore.getState().user?.id;
+        this.unsubRateLimit = userId
+            ? watchRateLimit(userId, (doc) => {
                 if (this.destroyed) return;
-                store().setSync(stats);
-                // No confirmation can arrive while the listeners are down: stop the clocks
-                this.queue.setConfirmationsPaused(stats.status === 'offline' || stats.status === 'error');
-            }, {
-                // Longer than the draw queue's 20 s confirmation timeout: a pixel drawn
-                // just before panning away is still confirmed by its chunk's listener
-                lingerMs: 30_000,
-                // Worst Pub/Sub delivery delay before the dead-letter topic: 5 attempts with
-                // 10 s -> 300 s backoff (10 + 20 + 40 + 80 s) plus up to 60 s ack deadline each,
-                // about 450 s. A write that late still falls inside the re-read window.
-                safetyMs: 8 * 60_000,
-            });
-        } catch (e) {
-            const message = e instanceof Error ? e.message : String(e);
-            store().setSync({ ...store().sync, status: 'error', error: message });
-            store().pushToast('error', 'Lecture de la toile impossible', { detail: message, key: 'sync-init' });
-        }
+                this.budget.setDoc(doc);
+                this.queue.budgetChanged();
+            })
+            : () => {};
 
         // --- UI store -> engine ---
         const applyState = () => {
@@ -142,9 +162,52 @@ export class CanvasRuntime {
         registerCanvasCommands(null);
         clearTimeout(this.urlTimer);
         this.unsubStore();
+        this.unsubServer();
+        this.unsubRateLimit();
         this.sync?.dispose();
         this.queue.dispose();
         this.engine.destroy();
+    }
+
+    /**
+     * (Re)creates the chunk sync, reading only pixels newer than the last clear. After a
+     * clear every chunk is dropped and reloaded: the old pixels must disappear.
+     */
+    private startSync(floorMs: number) {
+        if (this.destroyed) return;
+        const restart = this.syncFloorMs !== null;
+        this.syncFloorMs = floorMs;
+        this.sync?.dispose();
+        this.sync = null;
+        if (restart) {
+            for (let cy = 0; cy < CHUNKS_PER_SIDE; cy++) {
+                for (let cx = 0; cx < CHUNKS_PER_SIDE; cx++) this.engine.evict(cx, cy);
+            }
+        }
+
+        const store = useUIStore.getState;
+        try {
+            this.sync = new ChunkSync(new FirestorePixelSource(getDb(), floorMs), this.sink, (stats) => {
+                if (this.destroyed) return;
+                store().setSync(stats);
+                // No confirmation can arrive while the listeners are down: stop the clocks
+                this.queue.setConfirmationsPaused(stats.status === 'offline' || stats.status === 'error');
+            }, {
+                // Longer than the draw queue's 20 s confirmation timeout: a pixel drawn
+                // just before panning away is still confirmed by its chunk's listener
+                lingerMs: 30_000,
+                // Worst Pub/Sub delivery delay before the dead-letter topic: 5 attempts with
+                // 10 s -> 300 s backoff (10 + 20 + 40 + 80 s) plus up to 60 s ack deadline each,
+                // about 450 s. A write that late still falls inside the re-read window.
+                safetyMs: 8 * 60_000,
+            });
+        } catch (e) {
+            const message = e instanceof Error ? e.message : String(e);
+            store().setSync({ ...store().sync, status: 'error', error: message });
+            store().pushToast('error', 'Lecture de la toile impossible', { detail: message, key: 'sync-init' });
+            return;
+        }
+        this.engine.refreshView();
     }
 
     // --- Drawing ---
@@ -176,7 +239,7 @@ export class CanvasRuntime {
 
     private placeSelected() {
         const s = useUIStore.getState();
-        if (!s.selected || !s.placing) return;
+        if (!s.selected || !s.placing || s.paused) return;
         const { x, y } = s.selected;
         const res = this.queue.enqueue([{ x, y, color: s.colorId }]);
         if (res.queued === 0 && res.skipped > 0) {
@@ -198,6 +261,9 @@ export class CanvasRuntime {
                 return;
             case 'bad_request':
                 toast('warning', 'Pixel refusé', { detail: message, key: 'draw-bad' });
+                return;
+            case 'paused':
+                toast('warning', 'Le dessin est en pause', { detail: 'Vos pixels partiront à la reprise.', key: 'draw-paused' });
                 return;
             case 'rate_limited':
                 toast('warning', 'Trop de pixels d’un coup, envoi ralenti', { detail: message, key: 'draw-rate' });
@@ -234,8 +300,10 @@ export class CanvasRuntime {
         this.urlTimer = window.setTimeout(() => {
             if (this.destroyed) return;
             const params = new URLSearchParams(window.location.search);
-            params.set('x', String(Math.floor(center.x)));
-            params.set('y', String(Math.floor(center.y)));
+            // The center may sit on the far edge (10000), which is not a pixel the link could reopen
+            const pixel = (v: number) => String(Math.min(GRID_SIZE - 1, Math.max(0, Math.floor(v))));
+            params.set('x', pixel(center.x));
+            params.set('y', pixel(center.y));
             params.set('z', String(Math.round(zoom * 100) / 100));
             const url = `${window.location.pathname}?${params}${window.location.hash}`;
             window.history.replaceState(window.history.state, '', url);

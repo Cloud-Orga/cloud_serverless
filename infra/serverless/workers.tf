@@ -16,7 +16,7 @@ module "draw_pixel" {
     GCP_PROJECT  = var.project_id
     PALETTE_JSON = local.palette_json
 
-    # Pixels par minute et par utilisateur (surchargeable par utilisateur : champ limit de ratelimits/{user})
+    # Pixels par minute et par utilisateur, tant que /admin ratelimit n'a pas posé de limite globale ou individuelle
     RATE_LIMIT_PER_MINUTE = tostring(var.rate_limit_per_minute)
   }
 
@@ -78,11 +78,20 @@ module "admin_cmd" {
   source_bucket = google_storage_bucket.functions_src.name
 
   env = {
-    GCP_PROJECT = var.project_id
+    GCP_PROJECT    = var.project_id
+    ADMIN_ROLE_IDS = join(",", var.admin_role_ids)
+    SNAPSHOT_TOPIC = google_pubsub_topic.snapshot.name
   }
 
   wait_for   = values(google_project_service.apis)
   depends_on = [google_firestore_database.main]
+}
+
+# admin-cmd écrit config/state (pause, effacement, limite globale) et les limites des utilisateurs
+resource "google_project_iam_member" "admin_cmd_datastore" {
+  project = var.project_id
+  role    = "roles/datastore.user"
+  member  = module.admin_cmd.service_account_member
 }
 
 resource "google_cloud_run_v2_service_iam_member" "push_invokes_admin_cmd" {
@@ -91,4 +100,11 @@ resource "google_cloud_run_v2_service_iam_member" "push_invokes_admin_cmd" {
   name     = module.admin_cmd.name
   role     = "roles/run.invoker"
   member   = google_service_account.pubsub_push.member
+}
+
+# Après un effacement, admin-cmd demande un snapshot tout de suite (sinon /get attend le planificateur)
+resource "google_pubsub_topic_iam_member" "admin_cmd_snapshot_publisher" {
+  topic  = google_pubsub_topic.snapshot.id
+  role   = "roles/pubsub.publisher"
+  member = module.admin_cmd.service_account_member
 }

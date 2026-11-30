@@ -204,6 +204,8 @@ function classify(status: number, body: ParsedBody): { kind: DrawErrorKind; mess
             return { kind: 'forbidden', message: serverText ?? 'Accès refusé par la passerelle' };
         case 408:
             return { kind: 'unavailable', message: serverText ?? 'Délai dépassé côté serveur' };
+        case 423:
+            return { kind: 'paused', message: serverText ?? 'Dessin en pause' };
         case 429:
             return { kind: 'rate_limited', message: serverText ?? 'Trop de pixels envoyés : ralentissement' };
     }

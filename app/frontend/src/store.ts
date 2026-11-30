@@ -28,6 +28,11 @@ export interface UIState {
 
     toasts: Toast[];
 
+    /** Drawing paused by an admin (config/state) */
+    paused: boolean;
+    /** Last /admin clear (server ms, 0 = never): older pixels count as empty */
+    clearedAtMs: number;
+
     /** Screen space covered by the floating panels (CSS px): fly-to targets are centered between them */
     viewInsets: { top: number; bottom: number };
 
@@ -46,6 +51,8 @@ export interface UIState {
     pushToast: (kind: ToastKind, message: string, opts?: { detail?: string; key?: string }) => number;
     dismissToast: (id: number) => void;
     setViewInsets: (top: number, bottom: number) => void;
+    setPaused: (paused: boolean) => void;
+    setClearedAt: (ms: number) => void;
 }
 
 let nextToastId = 1;
@@ -66,11 +73,13 @@ export const useUIStore = create<UIState>((set, get) => ({
     placing: false,
 
     sync: { status: 'connecting', needed: 0, loading: 0, loaded: 0, live: 0, listeners: 0, docsRead: 0 },
-    draw: { queued: 0, inFlight: 0, awaiting: 0, confirmed: 0, failed: 0, unconfirmed: 0, paused: false },
+    draw: { queued: 0, inFlight: 0, awaiting: 0, confirmed: 0, failed: 0, unconfirmed: 0, paused: false, waitingFor: null, resumeAt: 0, limit: Infinity },
 
     toasts: [],
 
     viewInsets: { top: 0, bottom: 0 },
+    paused: false,
+    clearedAtMs: 0,
 
     setHover: (p) => {
         const cur = get().hover;
@@ -99,7 +108,8 @@ export const useUIStore = create<UIState>((set, get) => ({
     },
     clearSelection: () => set({ selected: null, placing: false }),
     startPlacing: () => {
-        if (get().selected) set({ placing: true });
+        const s = get();
+        if (s.selected && !s.paused) set({ placing: true });
     },
     cancelPlacing: () => set({ placing: false }),
     setSync: (sync) => set({ sync }),
@@ -114,6 +124,14 @@ export const useUIStore = create<UIState>((set, get) => ({
         return id;
     },
     dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+    setPaused: (paused) => {
+        if (get().paused === paused) return;
+        // A pause ends the single-pixel placement in progress
+        set(paused ? { paused, placing: false } : { paused });
+    },
+    setClearedAt: (clearedAtMs) => {
+        if (get().clearedAtMs !== clearedAtMs) set({ clearedAtMs });
+    },
     setViewInsets: (top, bottom) => {
         const cur = get().viewInsets;
         top = Math.max(0, Math.round(top));

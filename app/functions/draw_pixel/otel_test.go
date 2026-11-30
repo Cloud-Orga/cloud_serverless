@@ -301,3 +301,19 @@ func TestResourceHasProjectID(t *testing.T) {
 		t.Fatalf("ressource incomplète : %v", found)
 	}
 }
+
+// Un pixel publié avant /admin clear est ignoré : la mesure le distingue d'un pixel écrit.
+func TestUnPixelAnterieurALEffacementEstCompteApart(t *testing.T) {
+	palette1(t)
+	r := mesures(t)
+	fakeConfig(t, serverConfig{ClearedAt: time.Now().Add(time.Hour)}, nil)
+	saved := remplacerSave(t, nil)
+
+	handle(httptest.NewRecorder(), message(t, nil, evtValide))
+
+	m := lire(t, r)
+	if saved.calls != 0 || compte(t, m["pixel.processed"], outcomeCleared) != 1 || compte(t, m["pixel.processed"], outcomeWritten) != 0 {
+		t.Errorf("écritures=%d, cleared=%d, written=%d ; attendu 0, 1, 0", saved.calls,
+			compte(t, m["pixel.processed"], outcomeCleared), compte(t, m["pixel.processed"], outcomeWritten))
+	}
+}
