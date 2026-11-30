@@ -300,8 +300,10 @@ export class CanvasRuntime {
         this.urlTimer = window.setTimeout(() => {
             if (this.destroyed) return;
             const params = new URLSearchParams(window.location.search);
-            params.set('x', String(Math.floor(center.x)));
-            params.set('y', String(Math.floor(center.y)));
+            // The center may sit on the far edge (10000), which is not a pixel the link could reopen
+            const pixel = (v: number) => String(Math.min(GRID_SIZE - 1, Math.max(0, Math.floor(v))));
+            params.set('x', pixel(center.x));
+            params.set('y', pixel(center.y));
             params.set('z', String(Math.round(zoom * 100) / 100));
             const url = `${window.location.pathname}?${params}${window.location.hash}`;
             window.history.replaceState(window.history.state, '', url);
