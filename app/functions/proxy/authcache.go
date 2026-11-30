@@ -67,14 +67,17 @@ func discordUserID(ctx context.Context, token string) (string, error) {
 		if e, ok := authCache[key]; ok && now().Before(e.expires) {
 			authMu.Unlock()
 			if e.invalid {
+				inst.recordAuth(ctx, authRefused)
 				return "", errUnauthorized
 			}
+			inst.recordAuth(ctx, authHit)
 			return e.userID, nil
 		}
 
 		if c, ok := inflight[key]; ok {
 			// un appel est déjà en cours pour ce jeton : on attend son résultat
 			authMu.Unlock()
+			inst.recordAuth(ctx, authCoalesced)
 			select {
 			case <-c.done:
 			case <-ctx.Done():
@@ -90,6 +93,7 @@ func discordUserID(ctx context.Context, token string) (string, error) {
 		inflight[key] = c
 		authMu.Unlock()
 
+		inst.recordAuth(ctx, authMiss)
 		c.userID, c.err = fetchDiscordUserID(ctx, token)
 
 		authMu.Lock()

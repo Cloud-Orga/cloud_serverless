@@ -559,7 +559,7 @@
                   "filter": "metric.type=\"kubernetes.io/pod/network/received_bytes_count\" AND resource.type=\"k8s_pod\"",
                   "aggregation": {
                     "alignmentPeriod": "60s",
-                    "perSeriesAligner": "ALIGN_MEAN",
+                    "perSeriesAligner": "ALIGN_RATE",
                     "crossSeriesReducer": "REDUCE_COUNT",
                     "groupByFields": [
                       "resource.label.namespace_name"
@@ -588,7 +588,7 @@
                   "filter": "metric.type=\"kubernetes.io/pod/network/received_bytes_count\" AND resource.type=\"k8s_pod\" AND resource.label.namespace_name=\"arc-runners\"",
                   "aggregation": {
                     "alignmentPeriod": "60s",
-                    "perSeriesAligner": "ALIGN_MEAN",
+                    "perSeriesAligner": "ALIGN_RATE",
                     "crossSeriesReducer": "REDUCE_COUNT"
                   }
                 }

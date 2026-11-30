@@ -51,6 +51,18 @@ describe('watchPixel', () => {
         expect(seen).toEqual([{ status: 'loading' }, { status: 'ready', color: 5, userId: '1234', updatedAtMs: 1_700_000_000_000 }]);
     });
 
+    it('reports a pixel drawn before the last clear as empty', () => {
+        const seen: PixelInfo[] = [];
+        watchPixel(1, 2, (i) => seen.push(i), 2_000);
+        sdk.observers[0].next(present({ x: 1, y: 2, color: 5, user_id: '1', updated_at: Timestamp.fromMillis(1_000) }));
+        sdk.observers[0].next(present({ x: 1, y: 2, color: 6, user_id: '1', updated_at: Timestamp.fromMillis(3_000) }));
+        expect(seen).toEqual([
+            { status: 'loading' },
+            { status: 'empty' },
+            { status: 'ready', color: 6, userId: '1', updatedAtMs: 3_000 },
+        ]);
+    });
+
     it('reports empty only once the server confirms the document is missing', () => {
         const seen: PixelInfo[] = [];
         watchPixel(1, 1, (i) => seen.push(i));

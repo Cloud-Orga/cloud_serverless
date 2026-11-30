@@ -147,6 +147,8 @@ locals {
     "roles/storage.admin",                   # bucket des sources des fonctions
     "roles/artifactregistry.admin",          # registre de l'image du front (création et envoi)
     "roles/cloudscheduler.admin",            # planificateur des snapshots
+    "roles/monitoring.editor",               # tableau de bord, alertes et canaux de notification (stack observability)
+    "roles/logging.configWriter",            # métriques tirées des journaux (stack observability)
     "roles/iam.serviceAccountAdmin",         # un compte de service par fonction
     "roles/resourcemanager.projectIamAdmin", # rôles des comptes de service
   ])

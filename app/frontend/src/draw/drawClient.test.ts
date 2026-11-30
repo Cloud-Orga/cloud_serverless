@@ -64,7 +64,7 @@ describe('DrawClient', () => {
         ['non-JSON 400', 400, 'oops', 'bad_request', /invalides/],
         ['JSON array 400', 400, '[1,2]', 'bad_request', /invalides/],
         ['404', 404, '', 'unknown', 'Réponse inattendue (HTTP 404)'],
-        ['423 paused canvas', 423, { error: 'toile en pause' }, 'unknown', 'toile en pause (HTTP 423)'],
+        ['423 paused canvas', 423, { error: 'dessin en pause' }, 'paused', 'dessin en pause'],
     ] as const)('%s -> %s', async (_name, status, body, kind, message) => {
         const res = await client(respond(status, body, { 'X-Correlation-Id': 'cid-h' })).draw(REQ);
         expect(res.ok).toBe(false);

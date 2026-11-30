@@ -83,6 +83,18 @@ paths:
           description: Origine autorisée
 
   /discord:
+    # Sonde de réchauffage : Cloud Scheduler l'appelle toutes les 5 minutes pour que la gateway ne s'endorme pas
+    # (premier appel après 40 min d'inactivité : ~3 s, au-delà des 3 s de Discord). Réponse fixe, sans effet.
+    get:
+      operationId: discordWarmup
+      summary: Sonde de réchauffage de la gateway (aucune donnée, aucun effet)
+      security: []
+      x-google-backend:
+        address: ${discord_proxy_url}
+        path_translation: APPEND_PATH_TO_ADDRESS
+      responses:
+        "200":
+          description: Gateway et proxy éveillés
     post:
       operationId: discord
       summary: Interactions Discord (authentifiées par signature Ed25519 dans le proxy, pas par clé API)

@@ -89,3 +89,9 @@ variable "secret_env" {
   type        = map(string)
   default     = {}
 }
+
+variable "trace_sampling_ratio" {
+  description = "Part des traces OpenTelemetry conservées, de 0 à 1"
+  type        = number
+  default     = 1
+}

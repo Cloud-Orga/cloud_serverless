@@ -13,7 +13,8 @@ resource "google_storage_bucket" "functions_src" {
 }
 
 module "discord_proxy" {
-  source = "./modules/function"
+  source               = "./modules/function"
+  trace_sampling_ratio = var.trace_sampling_ratio
 
   project_id    = var.project_id
   region        = var.region
@@ -53,7 +54,8 @@ module "discord_proxy" {
 }
 
 module "proxy" {
-  source = "./modules/function"
+  source               = "./modules/function"
+  trace_sampling_ratio = var.trace_sampling_ratio
 
   project_id    = var.project_id
   region        = var.region
@@ -87,7 +89,8 @@ module "proxy" {
 
 # Lecture d'un pixel : GET /pixel?x=&y= (lecture seule de Firestore)
 module "get_pixel" {
-  source = "./modules/function"
+  source               = "./modules/function"
+  trace_sampling_ratio = var.trace_sampling_ratio
 
   project_id    = var.project_id
   region        = var.region
@@ -109,6 +112,17 @@ module "get_pixel" {
 
   wait_for   = values(google_project_service.apis)
   depends_on = [google_firestore_database.main]
+}
+
+# Les proxys lisent config/state pour refuser les dessins pendant une pause
+resource "google_project_iam_member" "proxy_datastore" {
+  for_each = {
+    proxy         = module.proxy.service_account_member
+    discord_proxy = module.discord_proxy.service_account_member
+  }
+  project = var.project_id
+  role    = "roles/datastore.viewer"
+  member  = each.value
 }
 
 # Lecture seule : cette fonction ne peut rien écrire dans Firestore

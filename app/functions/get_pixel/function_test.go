@@ -15,6 +15,7 @@ func TestMain(m *testing.M) {
 	// Les tests fixent leur propre palette, indépendante de config/palette.json
 	_ = os.Setenv("PALETTE_JSON", `{"colors":[{"id":1,"name":"rouge"},{"id":2,"name":"bleu"}]}`)
 	_ = os.Setenv("ALLOWED_ORIGINS", "http://localhost:3000")
+	readCleared = func(context.Context) (time.Time, error) { return time.Time{}, nil }
 	os.Exit(m.Run())
 }
 
@@ -132,5 +133,40 @@ func TestPreflight(t *testing.T) {
 	}
 	if c := pre("http://autre.example"); c != http.StatusForbidden {
 		t.Errorf("origine inconnue : %d, attendu 403", c)
+	}
+}
+
+func stubCleared(t *testing.T, at time.Time, err error) {
+	t.Helper()
+	old := readCleared
+	readCleared = func(context.Context) (time.Time, error) { return at, err }
+	resetClearedCache()
+	t.Cleanup(func() {
+		readCleared = old
+		resetClearedCache()
+	})
+}
+
+func TestPixelAnterieurALEffacementVide(t *testing.T) {
+	at := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
+	stubLoad(t, pixelData{X: 3, Y: 4, Color: 2, UserID: "42", Chunk: "0_0", UpdatedAt: at}, true, nil)
+	stubCleared(t, at.Add(time.Minute), nil)
+
+	rec := get("/pixel?x=3&y=4", nil)
+	var resp pixelResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || !resp.Empty || resp.UserID != "" {
+		t.Errorf("statut=%d réponse=%+v, attendu un pixel vide", rec.Code, resp)
+	}
+}
+
+func TestEffacementIllisible(t *testing.T) {
+	stubLoad(t, pixelData{X: 3, Y: 4, Color: 2, UpdatedAt: time.Now()}, true, nil)
+	stubCleared(t, time.Time{}, errors.New("firestore indisponible"))
+
+	if rec := get("/pixel?x=3&y=4", nil); rec.Code != http.StatusInternalServerError {
+		t.Errorf("statut = %d, attendu 500", rec.Code)
 	}
 }

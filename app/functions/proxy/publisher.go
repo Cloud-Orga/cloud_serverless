@@ -10,6 +10,11 @@ import (
 
 	"cloud.google.com/go/pubsub/v2"
 	"cloud.google.com/go/pubsub/v2/apiv1/pubsubpb"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 var (
@@ -75,14 +80,37 @@ func init() {
 	go warmUp()
 }
 
+// startPublishSpan ouvre le span producteur d'une publication et écrit le contexte de trace dans les attributs du
+// message (traceparent) : Pub/Sub ne transmet pas les en-têtes HTTP, et le worker relit ces attributs pour que sa
+// trace soit la suite de celle du proxy.
+func startPublishSpan(ctx context.Context, topic string, attrs map[string]string) (context.Context, trace.Span, map[string]string) {
+	ctx, span := tracer.Start(ctx, topic+" publish", trace.WithSpanKind(trace.SpanKindProducer),
+		trace.WithAttributes(attribute.String("messaging.system", "gcp_pubsub"), attribute.String("messaging.destination.name", topic)))
+	if attrs == nil {
+		attrs = map[string]string{}
+	}
+	propagator.Inject(ctx, propagation.MapCarrier(attrs))
+	return ctx, span, attrs
+}
+
 // publishMessage envoie un message sur un topic et attend l'accusé de Pub/Sub.
 func publishMessage(ctx context.Context, topic string, data []byte, attrs map[string]string) error {
 	pub, err := getPublisher(topic)
 	if err != nil {
 		return fmt.Errorf("client pubsub: %w", err)
 	}
+
+	ctx, span, attrs := startPublishSpan(ctx, topic, attrs)
+	defer span.End()
+
+	start := time.Now()
 	res := pub.Publish(ctx, &pubsub.Message{Data: data, Attributes: attrs})
 	_, err = res.Get(ctx)
+	inst.publishDuration.Record(ctx, time.Since(start).Seconds(), metric.WithAttributes(attribute.String("topic", topic)))
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "publication impossible")
+	}
 	return err
 }
 

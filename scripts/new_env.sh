@@ -39,7 +39,7 @@ CIDR="${3:-}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEV_PROJECT="servtkt-cloudnative-dev" # projet de dev, tel qu'écrit dans ses fichiers
 
-for stack in access foundation serverless frontend; do
+for stack in access foundation serverless frontend observability; do
   for f in "backends/dev.hcl" "dev.tfvars"; do
     [ -f "$ROOT/infra/$stack/$f" ] || die "modèle absent : infra/$stack/$f"
   done
@@ -48,7 +48,7 @@ for stack in access foundation serverless frontend; do
   done
 done
 
-for stack in access foundation serverless frontend; do
+for stack in access foundation serverless frontend observability; do
   dir="$ROOT/infra/$stack"
   sed "s/$DEV_PROJECT/$PROJECT/g" "$dir/backends/dev.hcl" >"$dir/backends/$ENV.hcl"
   sed -E \

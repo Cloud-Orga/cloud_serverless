@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useUIStore } from '../../store';
 import { canvasCommands } from '../../runtime/bridge';
 import { colorHex, colorLabel } from '../../palette';
+import { PAUSE_BANNER_ID } from '../ui/ids';
 import { kbd, primaryButton, secondaryButton, swatchEdge } from '../ui/styles';
 
 function ColorDot({ colorId, className = '' }: { colorId: number; className?: string }) {
@@ -18,8 +19,8 @@ function ColorDot({ colorId, className = '' }: { colorId: number; className?: st
 
 /** Select tool: usage hint, "Placer un pixel", then Annuler / Valider while placing */
 export function SelectActions() {
-    const { hasSelection, placing, colorId } = useUIStore(
-        useShallow((s) => ({ hasSelection: s.selected !== null, placing: s.placing, colorId: s.colorId })),
+    const { hasSelection, placing, colorId, paused } = useUIStore(
+        useShallow((s) => ({ hasSelection: s.selected !== null, placing: s.placing, colorId: s.colorId, paused: s.paused })),
     );
     const startPlacing = useUIStore((s) => s.startPlacing);
     const cancelPlacing = useUIStore((s) => s.cancelPlacing);
@@ -50,7 +51,18 @@ export function SelectActions() {
 
     if (!placing) {
         return (
-            <button ref={primaryRef} type="button" onClick={() => { handOff.current = true; startPlacing(); }} className={primaryButton}>
+            <button
+                ref={primaryRef}
+                type="button"
+                aria-disabled={paused}
+                aria-describedby={paused ? PAUSE_BANNER_ID : undefined}
+                onClick={() => {
+                    if (paused) return;
+                    handOff.current = true;
+                    startPlacing();
+                }}
+                className={`${primaryButton} ${paused ? 'cursor-not-allowed opacity-50' : ''}`}
+            >
                 <ColorDot colorId={colorId} />
                 Placer un pixel
             </button>

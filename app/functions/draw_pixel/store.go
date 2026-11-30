@@ -2,12 +2,15 @@ package drawpixel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
 	"time"
 
 	"cloud.google.com/go/firestore"
+	"go.opentelemetry.io/otel/attribute"
+	otelcodes "go.opentelemetry.io/otel/codes"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -47,14 +50,34 @@ func saveFirestore(ctx context.Context, evt drawEvent, at time.Time) error {
 	}
 	ref := c.Collection("pixels").Doc(fmt.Sprintf("%d_%d", evt.X, evt.Y))
 
-	limit, err := userLimit(ctx, readLimitFirestore, evt.UserID, perMinuteDefault())
+	ctx, span := tracer.Start(ctx, "firestore save pixel")
+	defer span.End()
+
+	cfg, err := currentConfig(ctx)
 	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(otelcodes.Error, "config/state")
+		return fmt.Errorf("config/state: %w", err)
+	}
+	def := defaultLimit(cfg)
+	limit, err := userLimit(ctx, readLimitFirestore, evt.UserID, def)
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(otelcodes.Error, "lecture de la limite")
 		return fmt.Errorf("limite de l'utilisateur: %w", err)
 	}
 	if limit >= unlimitedFrom {
-		return savePixel(ctx, c, ref, evt, at)
+		span.SetAttributes(attribute.Bool("pixel.counted", false))
+		err = savePixel(ctx, c, ref, evt, at)
+	} else {
+		span.SetAttributes(attribute.Bool("pixel.counted", true))
+		err = savePixelCounted(ctx, c, ref, c.Collection("ratelimits").Doc(evt.UserID), evt, at, def)
 	}
-	return savePixelCounted(ctx, c, ref, c.Collection("ratelimits").Doc(evt.UserID), evt, at)
+	if err != nil && !errors.Is(err, errRateLimited) {
+		span.RecordError(err)
+		span.SetStatus(otelcodes.Error, "écriture")
+	}
+	return err
 }
 
 // pixelIsStale dit si un pixel déjà écrit est plus récent que le message (le message n'a alors plus d'effet).
@@ -95,7 +118,7 @@ func savePixel(ctx context.Context, c *firestore.Client, ref *firestore.Document
 }
 
 // savePixelCounted : le pixel et le compteur de l'utilisateur, dans la même transaction.
-func savePixelCounted(ctx context.Context, c *firestore.Client, ref, rlRef *firestore.DocumentRef, evt drawEvent, at time.Time) error {
+func savePixelCounted(ctx context.Context, c *firestore.Client, ref, rlRef *firestore.DocumentRef, evt drawEvent, at time.Time, def int) error {
 	// limited est remis à zéro à chaque tentative : la transaction peut être rejouée en cas de contention
 	var limited bool
 	err := c.RunTransaction(ctx, func(ctx context.Context, tx *firestore.Transaction) error {
@@ -125,12 +148,12 @@ func savePixelCounted(ctx context.Context, c *firestore.Client, ref, rlRef *fire
 			return nil
 		}
 
-		next, ok := state.next(at, perMinuteDefault())
+		next, ok := state.next(at, def)
 		if !ok {
 			limited = true
 			return nil // rien n'est écrit : ni le pixel, ni le compteur
 		}
-		if err := tx.Set(rlRef, map[string]any{"window": next.Window, "count": next.Count}, firestore.MergeAll); err != nil {
+		if err := tx.Set(rlRef, next.fields(), firestore.MergeAll); err != nil {
 			return err
 		}
 		return tx.Set(ref, pixelData(evt, at))

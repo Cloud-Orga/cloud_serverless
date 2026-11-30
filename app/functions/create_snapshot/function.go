@@ -87,7 +87,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	logger.Info("snapshot terminé", "message_id", messageID, "correlation_id", correlationID,
-		"full", res.Full, "pixels_read", res.PixelsRead, "pixels_skipped", res.PixelsSkipped,
+		"full", res.Full, "cleared", res.Cleared, "pixels_read", res.PixelsRead, "pixels_skipped", res.PixelsSkipped,
 		"tiles_touched", res.TilesTouched, "tiles_written", res.TilesWritten,
 		"updated_until", res.UpdatedUntil, "ms", time.Since(start).Milliseconds())
 	w.WriteHeader(http.StatusOK)

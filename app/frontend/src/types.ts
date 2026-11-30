@@ -74,6 +74,7 @@ export type DrawErrorKind =
     | 'unauthorized'  // 401: missing or rejected Discord token -> log in again
     | 'forbidden'     // 403: API key / CORS refused by the gateway
     | 'rate_limited'  // 429: slow down (retryAfterMs when known)
+    | 'paused'        // 423: an admin paused drawing, retried after a delay
     | 'unavailable'   // 503 / 5xx: transient, retried
     | 'network'       // fetch failed (offline, CORS, DNS)
     | 'unknown';
@@ -106,9 +107,18 @@ export interface DrawStats {
     failed: number;
     /** Accepted but never seen within the confirmation timeout, since start */
     unconfirmed: number;
-    /** True while the queue is paused (429 backoff, 401, offline) */
+    /** waitingFor !== null */
     paused: boolean;
+    /** Why nothing starts right now, null when sending normally (or nothing to send) */
+    waitingFor: DrawWait | null;
+    /** When sending resumes, ms since epoch; 0 when it depends on someone else (admin, network, login) */
+    resumeAt: number;
+    /** Pixels per minute allowed by the draw worker, Infinity when unlimited or unknown */
+    limit: number;
 }
+
+/** pause: admin pause / limit: per-minute budget used / busy: 503 or 429 backoff / session: logged out */
+export type DrawWait = 'pause' | 'limit' | 'busy' | 'offline' | 'session';
 
 // ---------------------------------------------------------------------------
 // UI
