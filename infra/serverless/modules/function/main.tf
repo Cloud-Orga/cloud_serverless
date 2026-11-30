@@ -17,6 +17,20 @@ resource "google_project_iam_member" "log_writer" {
   member  = google_service_account.this.member
 }
 
+# Envoi de la télémétrie OpenTelemetry (traces et mesures, en OTLP vers telemetry.googleapis.com)
+resource "google_project_iam_member" "telemetry_writer" {
+  project = var.project_id
+  role    = "roles/telemetry.writer"
+  member  = google_service_account.this.member
+}
+
+# Le projet de quota des appels à l'API de télémétrie
+resource "google_project_iam_member" "telemetry_quota" {
+  project = var.project_id
+  role    = "roles/serviceusage.serviceUsageConsumer"
+  member  = google_service_account.this.member
+}
+
 # Zip du code (cmd/ ne sert qu'au lancement local, les tests n'ont rien à faire en production)
 data "archive_file" "src" {
   type        = "zip"
@@ -59,7 +73,9 @@ resource "google_cloudfunctions2_function" "this" {
     max_instance_count               = var.max_instances
     max_instance_request_concurrency = var.concurrency
     available_cpu                    = var.cpu
-    environment_variables            = var.env
+    # OTEL_TRACES_SAMPLER_ARG : part des traces conservées (1 = toutes). La fonction respecte le choix déjà fait par
+    # celle qui l'appelle : une trace commencée dans le proxy est conservée de bout en bout, ou pas du tout.
+    environment_variables = merge(var.env, { OTEL_TRACES_SAMPLER_ARG = tostring(var.trace_sampling_ratio) })
 
     # Secrets lus par la plateforme avec l'identité de la fonction (le droit d'accès est donné à part)
     dynamic "secret_environment_variables" {

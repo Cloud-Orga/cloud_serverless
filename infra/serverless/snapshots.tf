@@ -144,7 +144,8 @@ resource "google_cloud_scheduler_job" "snapshot" {
 # --- fonction ---------------------------------------------------------------------------------------------
 
 module "create_snapshot" {
-  source = "./modules/function"
+  source               = "./modules/function"
+  trace_sampling_ratio = var.trace_sampling_ratio
 
   project_id    = var.project_id
   region        = var.region
@@ -198,7 +199,8 @@ resource "google_cloud_run_v2_service_iam_member" "push_invokes_create_snapshot"
 
 # render-grid assemble la grille depuis les blocs, puis répond dans Discord (modification du message « réfléchit… »).
 module "render_grid" {
-  source = "./modules/function"
+  source               = "./modules/function"
+  trace_sampling_ratio = var.trace_sampling_ratio
 
   project_id    = var.project_id
   region        = var.region

@@ -11,6 +11,10 @@ import (
 	"time"
 
 	"github.com/GoogleCloudPlatform/functions-framework-go/functions"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const gridSize = 10000
@@ -63,50 +67,82 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	messageID := env.Message.MessageID
 	correlationID := env.Message.Attributes["correlation_id"]
 
+	// La trace commencée par le proxy continue ici : son contexte voyage dans les attributs du message
+	// (Pub/Sub ne transmet pas les en-têtes HTTP du proxy). Sans contexte, une nouvelle trace commence.
+	ctx := propagator.Extract(r.Context(), propagation.MapCarrier(env.Message.Attributes))
+	ctx, span := tracer.Start(ctx, "pixel-events process", trace.WithSpanKind(trace.SpanKindConsumer),
+		trace.WithAttributes(
+			attribute.String("messaging.system", "gcp_pubsub"),
+			attribute.String("messaging.message.id", messageID),
+			attribute.String("correlation.id", correlationID),
+		))
+	defer span.End()
+
 	// 3. Contenu du message
 	var evt drawEvent
 	if err := json.Unmarshal(env.Message.Data, &evt); err != nil {
-		logger.Warn("message illisible", "message_id", messageID, "correlation_id", correlationID, "error", err.Error())
+		inst.recordProcessed(ctx, outcomeInvalid)
+		span.SetAttributes(attribute.String("pixel.outcome", outcomeInvalid))
+		logger.WarnContext(ctx, "message illisible", "message_id", messageID, "correlation_id", correlationID, "error", err.Error())
 		http.Error(w, "message illisible", http.StatusBadRequest)
 		return
 	}
 
 	// 4. Validation : on ne fait pas confiance au message, même venant de nos proxys
+	span.SetAttributes(attribute.Int("pixel.x", evt.X), attribute.Int("pixel.y", evt.Y), attribute.Int("pixel.color", evt.Color))
 	if msg := validate(evt); msg != "" {
-		logger.Warn("événement refusé", "message_id", messageID, "correlation_id", correlationID, "reason", msg)
+		inst.recordProcessed(ctx, outcomeInvalid)
+		span.SetAttributes(attribute.String("pixel.outcome", outcomeInvalid))
+		logger.WarnContext(ctx, "événement refusé", "message_id", messageID, "correlation_id", correlationID, "reason", msg)
 		http.Error(w, msg, http.StatusBadRequest)
 		return
 	}
 
 	// 5. Écriture : une panne de la base est temporaire, donc 500 (réessai utile)
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	at := eventTime(env.Message.Attributes, env.Message.PublishTime)
 	cfg, err := currentConfig(ctx)
 	if err != nil {
-		logger.Error("config/state illisible", "message_id", messageID, "correlation_id", correlationID, "error", err.Error())
+		inst.recordProcessed(ctx, outcomeError)
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "configuration illisible")
+		logger.ErrorContext(ctx, "config/state illisible", "message_id", messageID, "correlation_id", correlationID, "error", err.Error())
 		http.Error(w, "configuration illisible", http.StatusInternalServerError)
 		return
 	}
 	if !at.After(cfg.ClearedAt) {
 		// publié avant /admin clear (réessai tardif, rejeu de la file d'erreurs) : il ne doit pas réapparaître
-		logger.Info("pixel antérieur à l'effacement, ignoré", "message_id", messageID, "correlation_id", correlationID, "x", evt.X, "y", evt.Y)
+		inst.recordProcessed(ctx, outcomeCleared)
+		span.SetAttributes(attribute.String("pixel.outcome", outcomeCleared))
+		logger.InfoContext(ctx, "pixel antérieur à l'effacement, ignoré", "message_id", messageID, "correlation_id", correlationID, "x", evt.X, "y", evt.Y)
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	if err := save(ctx, evt, at); errors.Is(err, errRateLimited) {
+	started := time.Now()
+	err = save(ctx, evt, at)
+	inst.writeTime.Record(ctx, time.Since(started).Seconds())
+	if errors.Is(err, errRateLimited) {
 		// pas une panne : réessayer ne servirait à rien. On acquitte, le pixel est abandonné.
-		logger.Warn("pixel abandonné : limite de débit", "message_id", messageID, "correlation_id", correlationID, "user_id", evt.UserID, "x", evt.X, "y", evt.Y)
+		inst.recordProcessed(ctx, outcomeRateLimited)
+		span.SetAttributes(attribute.String("pixel.outcome", outcomeRateLimited))
+		logger.WarnContext(ctx, "pixel abandonné : limite de débit", "message_id", messageID, "correlation_id", correlationID, "user_id", evt.UserID, "x", evt.X, "y", evt.Y)
 		w.WriteHeader(http.StatusOK)
 		return
 	} else if err != nil {
-		logger.Error("écriture impossible", "message_id", messageID, "correlation_id", correlationID, "error", err.Error())
+		inst.recordProcessed(ctx, outcomeError)
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "écriture impossible")
+		logger.ErrorContext(ctx, "écriture impossible", "message_id", messageID, "correlation_id", correlationID, "error", err.Error())
 		http.Error(w, "écriture impossible", http.StatusInternalServerError)
 		return
 	}
 
 	// 6. Acquittement
-	logger.Info("pixel traité", "message_id", messageID, "correlation_id", correlationID, "user_id", evt.UserID, "x", evt.X, "y", evt.Y)
+	inst.recordProcessed(ctx, outcomeWritten)
+	inst.recordQueueLatency(ctx, env.Message.PublishTime)
+	span.SetAttributes(attribute.String("pixel.outcome", outcomeWritten))
+	logger.InfoContext(ctx, "pixel traité", "message_id", messageID, "correlation_id", correlationID, "user_id", evt.UserID, "x", evt.X, "y", evt.Y)
 	w.WriteHeader(http.StatusOK)
 }
 

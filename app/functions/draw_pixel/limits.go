@@ -72,6 +72,7 @@ func userLimit(ctx context.Context, read limitReader, user string, def int) (int
 	}
 	limitMu.Unlock()
 
+	inst.limitReads.Add(ctx, 1)
 	override, err := read(ctx, user)
 	if err != nil {
 		return 0, err

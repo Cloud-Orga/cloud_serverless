@@ -2,12 +2,15 @@ package drawpixel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
 	"time"
 
 	"cloud.google.com/go/firestore"
+	"go.opentelemetry.io/otel/attribute"
+	otelcodes "go.opentelemetry.io/otel/codes"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -47,19 +50,34 @@ func saveFirestore(ctx context.Context, evt drawEvent, at time.Time) error {
 	}
 	ref := c.Collection("pixels").Doc(fmt.Sprintf("%d_%d", evt.X, evt.Y))
 
+	ctx, span := tracer.Start(ctx, "firestore save pixel")
+	defer span.End()
+
 	cfg, err := currentConfig(ctx)
 	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(otelcodes.Error, "config/state")
 		return fmt.Errorf("config/state: %w", err)
 	}
 	def := defaultLimit(cfg)
 	limit, err := userLimit(ctx, readLimitFirestore, evt.UserID, def)
 	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(otelcodes.Error, "lecture de la limite")
 		return fmt.Errorf("limite de l'utilisateur: %w", err)
 	}
 	if limit >= unlimitedFrom {
-		return savePixel(ctx, c, ref, evt, at)
+		span.SetAttributes(attribute.Bool("pixel.counted", false))
+		err = savePixel(ctx, c, ref, evt, at)
+	} else {
+		span.SetAttributes(attribute.Bool("pixel.counted", true))
+		err = savePixelCounted(ctx, c, ref, c.Collection("ratelimits").Doc(evt.UserID), evt, at, def)
 	}
-	return savePixelCounted(ctx, c, ref, c.Collection("ratelimits").Doc(evt.UserID), evt, at, def)
+	if err != nil && !errors.Is(err, errRateLimited) {
+		span.RecordError(err)
+		span.SetStatus(otelcodes.Error, "écriture")
+	}
+	return err
 }
 
 // pixelIsStale dit si un pixel déjà écrit est plus récent que le message (le message n'a alors plus d'effet).

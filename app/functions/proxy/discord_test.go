@@ -8,8 +8,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testTimestamp = "1700000000"
@@ -93,9 +95,20 @@ func TestDiscordSignatureRefusee(t *testing.T) {
 }
 
 func TestDiscordMethodeRefusee(t *testing.T) {
-	rec := serve(httptest.NewRequest(http.MethodGet, "/discord", nil))
+	rec := serve(httptest.NewRequest(http.MethodPut, "/discord", nil))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("code=%d, attendu 405", rec.Code)
+	}
+}
+
+// La sonde de réchauffage (GET) répond 200 sans signature et ne publie rien.
+func TestDiscordSondeRechauffage(t *testing.T) {
+	published := 0
+	publish = func(ctx context.Context, evt drawEvent, eventID, correlationID string) error { published++; return nil }
+	t.Cleanup(func() { publish = publishDraw })
+	rec := serve(httptest.NewRequest(http.MethodGet, "/discord", nil))
+	if rec.Code != http.StatusOK || published != 0 {
+		t.Errorf("code=%d publié=%d, attendu 200 et 0", rec.Code, published)
 	}
 }
 
@@ -322,5 +335,21 @@ func TestDiscordDrawEchecPublication(t *testing.T) {
 
 	if typ != 4 || !ephemeral || strings.Contains(content, "Pixel envoyé") {
 		t.Errorf("type=%d privé=%v contenu=%q : jamais un faux « pixel envoyé »", typ, ephemeral, content)
+	}
+}
+
+func TestInteractionAge(t *testing.T) {
+	now := time.UnixMilli(1_800_000_000_000)
+	// identifiant construit à la main : créé 1,5 s avant "now"
+	created := now.UnixMilli() - 1500
+	id := strconv.FormatUint(uint64(created-discordEpoch)<<22, 10)
+	age, ok := interactionAge(id, now)
+	if !ok || age != 1500*time.Millisecond {
+		t.Fatalf("âge = %v, %v ; attendu 1,5 s", age, ok)
+	}
+	for _, bad := range []string{"", "abc", "0"} {
+		if _, ok := interactionAge(bad, now); ok {
+			t.Errorf("%q ne devrait pas donner d'âge", bad)
+		}
 	}
 }

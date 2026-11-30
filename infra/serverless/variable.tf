@@ -44,6 +44,23 @@ variable "rate_limit_per_minute" {
   }
 }
 
+variable "trace_sampling_ratio" {
+  description = "Part des traces OpenTelemetry conservées (1 = toutes). Toutes sur dev ; moins sur prd, où le volume est celui des vrais utilisateurs."
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.trace_sampling_ratio >= 0 && var.trace_sampling_ratio <= 1
+    error_message = "trace_sampling_ratio doit être compris entre 0 et 1."
+  }
+}
+
+variable "warmer_schedule" {
+  description = "Fréquence de la sonde qui garde la gateway éveillée, au format cron (UTC). Mesuré : après 40 minutes d'inactivité, le premier appel prend ~3 s (limite Discord : 3 s) ; après 10 minutes, 0,2 s."
+  type        = string
+  default     = "*/5 * * * *"
+}
+
 variable "admin_role_ids" {
   description = "Identifiants des rôles Discord autorisés à lancer /admin. Vide = personne n'est admin."
   type        = list(string)
