@@ -39,8 +39,8 @@ export interface DrawQueueOptions {
 const BACKOFF_MAX_MS = 15_000;
 const RATE_LIMIT_DEFAULT_MS = 10_000;
 const RATE_LIMIT_MAX_MS = 120_000;
-const PAUSED_RETRY_MS = 10_000;
-const PROXY_PAUSE_CACHE_MS = 5_000;  // the proxies keep config/state.paused this long (proxy/pause.go)     // 423 without a config/state update (listener refused, slow)
+const PAUSED_RETRY_MS = 10_000;     // 423 without a config/state update (listener refused, slow)
+const PROXY_PAUSE_CACHE_MS = 5_000;  // the proxies keep config/state.paused this long (proxy/pause.go)
 const ERROR_DEDUP_MS = 5_000;
 const SWEEP_GRANULARITY_MS = 250;    // batches confirmation timeouts that expire close together
 const UNCONFIRMED_COLLECT_MS = 1_000; // lets a burst of timeouts gather into one message
