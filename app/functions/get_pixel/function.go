@@ -89,10 +89,12 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		resp.ColorName = colorName(px.Color)
 		resp.UserID = px.UserID
 		// l'auteur est un plus : une panne de cette lecture n'empêche pas la réponse
-		if name, avatar, err := loadAuthor(ctx, px.UserID); err != nil {
-			logger.Warn("auteur illisible", "user_id", px.UserID, "error", err.Error())
-		} else {
-			resp.UserName, resp.UserAvatar = name, avatar
+		if px.UserID != "" {
+			if name, avatar, err := loadAuthor(ctx, px.UserID); err != nil {
+				logger.Warn("auteur illisible", "user_id", px.UserID, "error", err.Error())
+			} else {
+				resp.UserName, resp.UserAvatar = name, avatar
+			}
 		}
 		resp.Chunk = px.Chunk
 		resp.UpdatedAt = &px.UpdatedAt

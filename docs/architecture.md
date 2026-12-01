@@ -291,6 +291,7 @@ Every function is its own Go module (`go.mod`) with its tests next to the code (
 | [`ratelimit.go`](../app/functions/draw_pixel/ratelimit.go) | The per-minute counter and how the effective limit is chosen |
 | [`limits.go`](../app/functions/draw_pixel/limits.go) | Reads a user's limit (10 s cache); "unlimited" from 20 000 per minute |
 | [`config.go`](../app/functions/draw_pixel/config.go) | Reads `config/state` (clear date, global limit), cached |
+| [`users.go`](../app/functions/draw_pixel/users.go) | Writes `users/{id}` (the author's Discord name and avatar) when they change, newer-only |
 | [`palette.go`](../app/functions/draw_pixel/palette.go), [`otel.go`](../app/functions/draw_pixel/otel.go), [`metrics.go`](../app/functions/draw_pixel/metrics.go), [`logger.go`](../app/functions/draw_pixel/logger.go) | Palette, telemetry, metrics (outcomes, queue latency), logs |
 
 **`admin_cmd/`**: the `/admin` worker.

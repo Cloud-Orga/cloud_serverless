@@ -46,14 +46,14 @@ func TestLePixelNeContientPasLAuteur(t *testing.T) {
 func fakeAuthors(t *testing.T, err error) *[]string {
 	t.Helper()
 	var writes []string
-	orig := writeAuthor
-	writeAuthor = func(_ context.Context, id, name, avatar string) error {
+	orig, origNow := writeAuthor, authorNow
+	writeAuthor = func(_ context.Context, id, name, avatar string, _ time.Time) error {
 		writes = append(writes, id+":"+name+":"+avatar)
 		return err
 	}
 	resetAuthors()
 	t.Cleanup(func() {
-		writeAuthor = orig
+		writeAuthor, authorNow = orig, origNow
 		resetAuthors()
 	})
 	return &writes
@@ -63,18 +63,31 @@ func TestAuteurEcritSeulementQuandIlChange(t *testing.T) {
 	writes := fakeAuthors(t, nil)
 	evt := drawEvent{UserID: "u1", UserName: "psyko", UserAvatar: hash}
 	for range 3 {
-		rememberAuthor(context.Background(), evt)
+		rememberAuthor(context.Background(), evt, time.Now())
 	}
 	evt.UserName = "psyko2"
-	rememberAuthor(context.Background(), evt)
+	rememberAuthor(context.Background(), evt, time.Now())
 	if len(*writes) != 2 {
 		t.Errorf("écritures = %v, attendu une au premier pixel et une au changement de nom", *writes)
 	}
 }
 
+func TestAuteurReecritApresLeTTL(t *testing.T) {
+	writes := fakeAuthors(t, nil)
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	authorNow = func() time.Time { return now }
+	evt := drawEvent{UserID: "u1", UserName: "psyko"}
+	rememberAuthor(context.Background(), evt, now)
+	now = now.Add(authorTTL)
+	rememberAuthor(context.Background(), evt, now)
+	if len(*writes) != 2 {
+		t.Errorf("écritures = %d, attendu une réécriture après authorTTL (une autre instance a pu changer le nom)", len(*writes))
+	}
+}
+
 func TestAuteurSansNomNonEcrit(t *testing.T) {
 	writes := fakeAuthors(t, nil)
-	rememberAuthor(context.Background(), drawEvent{UserID: "u1"})
+	rememberAuthor(context.Background(), drawEvent{UserID: "u1"}, time.Now())
 	if len(*writes) != 0 {
 		t.Errorf("écritures = %v", *writes)
 	}
@@ -83,8 +96,8 @@ func TestAuteurSansNomNonEcrit(t *testing.T) {
 func TestAuteurReessayeApresUnEchec(t *testing.T) {
 	writes := fakeAuthors(t, errors.New("firestore indisponible"))
 	evt := drawEvent{UserID: "u1", UserName: "psyko"}
-	rememberAuthor(context.Background(), evt)
-	rememberAuthor(context.Background(), evt)
+	rememberAuthor(context.Background(), evt, time.Now())
+	rememberAuthor(context.Background(), evt, time.Now())
 	if len(*writes) != 2 {
 		t.Errorf("écritures = %d, attendu un nouvel essai au pixel suivant après un échec", len(*writes))
 	}
