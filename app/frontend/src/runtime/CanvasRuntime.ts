@@ -196,10 +196,10 @@ export class CanvasRuntime {
                 // Longer than the draw queue's 20 s confirmation timeout: a pixel drawn
                 // just before panning away is still confirmed by its chunk's listener
                 lingerMs: 30_000,
-                // Worst Pub/Sub delivery delay before the dead-letter topic: 5 attempts with
-                // 10 s -> 300 s backoff (10 + 20 + 40 + 80 s) plus up to 60 s ack deadline each,
-                // about 450 s. A write that late still falls inside the re-read window.
-                safetyMs: 8 * 60_000,
+                // Worst delay of pixel-events-worker (messaging.tf) before the dead-letter topic:
+                // 10 attempts, 5 s -> 120 s backoff (635 s of waits) plus the worker's 10 s timeout
+                // per attempt, about 12 min. A write that late still falls inside the re-read window.
+                safetyMs: 13 * 60_000,
             });
         } catch (e) {
             const message = e instanceof Error ? e.message : String(e);
@@ -218,9 +218,10 @@ export class CanvasRuntime {
         let unknown = 0;
         for (const key of keys) {
             const x = key % GRID_SIZE, y = Math.floor(key / GRID_SIZE);
-            // A chunk still loading shows an incomplete picture: painting there would
-            // overwrite pixels the user has not seen yet
-            if (this.knownColor(x, y) === null) unknown++;
+            // A chunk still loading shows an incomplete picture: painting there would overwrite
+            // pixels the user has not seen yet. A loaded chunk whose listener is being rebuilt
+            // is fine: the queue's no-op check uses knownColor, which skips it
+            if (this.engine.getPixel(x, y) === null) unknown++;
             else reqs.push({ x, y, color: s.colorId });
         }
         if (unknown > 0) s.pushToast('info', 'Zone en cours de chargement', { detail: 'Les pixels hors zone chargée sont ignorés.', key: 'paint-unloaded' });
@@ -243,7 +244,8 @@ export class CanvasRuntime {
         const { x, y } = s.selected;
         const res = this.queue.enqueue([{ x, y, color: s.colorId }]);
         if (res.queued === 0 && res.skipped > 0) {
-            s.pushToast('info', 'Ce pixel a déjà cette couleur', { key: 'place-noop' });
+            const message = this.knownColor(x, y) === s.colorId ? 'Ce pixel a déjà cette couleur' : 'Ce pixel est déjà en cours d’envoi';
+            s.pushToast('info', message, { key: 'place-noop' });
         }
         s.cancelPlacing();
     }
