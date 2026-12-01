@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"time"
+	"unicode/utf8"
 
 	"github.com/GoogleCloudPlatform/functions-framework-go/functions"
 	"go.opentelemetry.io/otel/attribute"
@@ -43,6 +45,23 @@ type drawEvent struct {
 	Y      int    `json:"y"`
 	Color  int    `json:"color"` // numéro de la palette (config/palette.json), pas un code RGB
 	UserID string `json:"user_id"`
+	// Auteur affiché dans l'inspecteur : nom d'utilisateur et hash d'avatar Discord, facultatifs
+	UserName   string `json:"user_name,omitempty"`
+	UserAvatar string `json:"user_avatar,omitempty"`
+}
+
+var avatarHash = regexp.MustCompile(`^(a_)?[0-9a-f]{32}$`)
+
+// author garde le nom et l'avatar seulement s'ils ont la forme de Discord : un auteur illisible n'empêche
+// pas le pixel d'être écrit, il s'affiche comme un ancien pixel (sans nom).
+func author(evt drawEvent) (name, avatar string) {
+	if n := utf8.RuneCountInString(evt.UserName); n >= 2 && n <= 32 {
+		name = evt.UserName
+	}
+	if avatarHash.MatchString(evt.UserAvatar) {
+		avatar = evt.UserAvatar
+	}
+	return name, avatar
 }
 
 func init() {
