@@ -15,20 +15,27 @@ var discordClient = &http.Client{Timeout: 2 * time.Second}
 
 var errUnauthorized = errors.New("jeton Discord invalide")
 
-// fetchDiscordUserID interroge Discord. Ne pas l'appeler directement : discordUserID garde le résultat en mémoire
+// identity : l'utilisateur Discord du jeton. Name et Avatar sont affichés comme auteur des pixels.
+type identity struct {
+	ID     string
+	Name   string // nom d'utilisateur, celui du @
+	Avatar string // hash de l'avatar Discord, vide = avatar par défaut
+}
+
+// fetchIdentity interroge Discord. Ne pas l'appeler directement : discordIdentity garde le résultat en mémoire
 // (un trait de pinceau envoie un pixel par requête, donc un appel à Discord par pixel sans cache).
-func fetchDiscordUserID(ctx context.Context, token string) (string, error) {
+func fetchIdentity(ctx context.Context, token string) (identity, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, discordAPI+"/users/@me", nil)
 
 	if err != nil {
-		return "", err
+		return identity{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 
 	resp, err := discordClient.Do(req)
 
 	if err != nil {
-		return "", fmt.Errorf("discord injoignable: %w", err)
+		return identity{}, fmt.Errorf("discord injoignable: %w", err)
 	}
 
 	defer resp.Body.Close()
@@ -36,16 +43,18 @@ func fetchDiscordUserID(ctx context.Context, token string) (string, error) {
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized:
-		return "", errUnauthorized
+		return identity{}, errUnauthorized
 	default:
-		return "", fmt.Errorf("discord: statut %d", resp.StatusCode)
+		return identity{}, fmt.Errorf("discord: statut %d", resp.StatusCode)
 	}
 
 	var user struct {
-		ID string `json:"id"`
+		ID       string `json:"id"`
+		Username string `json:"username"`
+		Avatar   string `json:"avatar"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&user); err != nil || user.ID == "" {
-		return "", errors.New("réponse Discord illisible")
+		return identity{}, errors.New("réponse Discord illisible")
 	}
-	return user.ID, nil
+	return identity{ID: user.ID, Name: user.Username, Avatar: user.Avatar}, nil
 }

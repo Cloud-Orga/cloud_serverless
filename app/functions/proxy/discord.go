@@ -37,14 +37,17 @@ type interaction struct {
 	} `json:"data"`
 	// Member est rempli dans un serveur, User en message privé.
 	Member *struct {
-		User struct {
-			ID string `json:"id"`
-		} `json:"user"`
-		Roles []string `json:"roles"`
+		User  discordAccount `json:"user"`
+		Roles []string       `json:"roles"`
 	} `json:"member"`
-	User *struct {
-		ID string `json:"id"`
-	} `json:"user"`
+	User *discordAccount `json:"user"`
+}
+
+// discordAccount : l'utilisateur d'une interaction signée.
+type discordAccount struct {
+	ID       string `json:"id"`
+	Username string `json:"username"`
+	Avatar   string `json:"avatar"`
 }
 
 // discordCommand : l'événement publié pour le worker.
@@ -62,13 +65,18 @@ type discordCommand struct {
 
 // userID et roles viennent de la requête signée, jamais d'un champ fourni par l'utilisateur.
 func (it interaction) userID() string {
+	return it.account().ID
+}
+
+// account : Member dans un serveur, User en message privé ; vide si aucun des deux.
+func (it interaction) account() discordAccount {
 	if it.Member != nil {
-		return it.Member.User.ID
+		return it.Member.User
 	}
 	if it.User != nil {
-		return it.User.ID
+		return *it.User
 	}
-	return ""
+	return discordAccount{}
 }
 
 func verifySignature(r *http.Request, body []byte) bool {
@@ -184,7 +192,8 @@ func handleDiscordDraw(w http.ResponseWriter, r *http.Request, it interaction, c
 	}
 
 	eventID := newID()
-	evt := drawEvent{X: *req.X, Y: *req.Y, Color: *req.Color, UserID: it.userID()}
+	a := it.account()
+	evt := drawEvent{X: *req.X, Y: *req.Y, Color: *req.Color, UserID: a.ID, UserName: a.Username, UserAvatar: a.Avatar}
 	if err := publish(ctx, evt, eventID, correlationID); err != nil {
 		logger.ErrorContext(r.Context(), "publication impossible", "correlation_id", correlationID, "event_id", eventID, "command", "draw", "error", err.Error())
 		discordReply(w, "Impossible d'envoyer le pixel, réessayez.", true)

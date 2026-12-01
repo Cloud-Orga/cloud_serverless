@@ -160,7 +160,7 @@ func TestLesMesuresDuCacheMontrentLesAppelsEvites(t *testing.T) {
 	calls := serveurDiscord(t, 0, 0)
 	r := mesures(t)
 	for i := 0; i < 50; i++ {
-		if _, err := discordUserID(context.Background(), "tok-A"); err != nil {
+		if _, err := discordIdentity(context.Background(), "tok-A"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -177,12 +177,12 @@ func TestLesMesuresDistinguentUnJetonRefuseEtUneRequeteQuiAttend(t *testing.T) {
 	serveurDiscord(t, 80*time.Millisecond, 0)
 	r := mesures(t)
 	for i := 0; i < 3; i++ {
-		discordUserID(context.Background(), "mauvais-1")
+		discordIdentity(context.Background(), "mauvais-1")
 	}
 	var wg sync.WaitGroup
 	for i := 0; i < 5; i++ {
 		wg.Add(1)
-		go func() { defer wg.Done(); discordUserID(context.Background(), "tok-B") }()
+		go func() { defer wg.Done(); discordIdentity(context.Background(), "tok-B") }()
 	}
 	wg.Wait()
 	got := compteurs(t, r, "auth.cache", "result")
