@@ -288,3 +288,39 @@ func TestDescribeLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestReplyReessaieLesErreursPassageres(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		switch calls {
+		case 1:
+			w.WriteHeader(http.StatusBadGateway)
+		case 2:
+			w.Header().Set("Retry-After", "0.01")
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+	}))
+	defer srv.Close()
+	discordAPI, replyBackoff = srv.URL, time.Millisecond
+	t.Cleanup(func() { discordAPI, replyBackoff = "https://discord.com/api/v10", 500*time.Millisecond })
+
+	if err := reply(context.Background(), "app", "tok", "ok"); err != nil || calls != 3 {
+		t.Errorf("err=%v appels=%d, attendu un succès au 3e essai", err, calls)
+	}
+}
+
+func TestReplyAbandonneUnJetonExpire(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	discordAPI = srv.URL
+	t.Cleanup(func() { discordAPI = "https://discord.com/api/v10" })
+
+	if err := reply(context.Background(), "app", "tok", "ok"); err == nil || calls != 1 {
+		t.Errorf("err=%v appels=%d, attendu un seul essai", err, calls)
+	}
+}

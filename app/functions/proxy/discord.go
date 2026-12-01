@@ -169,7 +169,10 @@ func handleDiscordDraw(w http.ResponseWriter, r *http.Request, it interaction, c
 		discordReply(w, msg, true)
 		return
 	}
-	paused, err := isPaused(r.Context())
+	// Discord impose 3 secondes : la lecture de la pause et la publication partagent ces 2 secondes
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	paused, err := isPaused(ctx)
 	if err != nil {
 		discordReply(w, "Impossible d'envoyer le pixel, réessayez.", true)
 		return
@@ -181,9 +184,6 @@ func handleDiscordDraw(w http.ResponseWriter, r *http.Request, it interaction, c
 	}
 
 	eventID := newID()
-	// Discord impose 3 secondes : on garde de la marge pour la réponse.
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-	defer cancel()
 	evt := drawEvent{X: *req.X, Y: *req.Y, Color: *req.Color, UserID: it.userID()}
 	if err := publish(ctx, evt, eventID, correlationID); err != nil {
 		logger.ErrorContext(r.Context(), "publication impossible", "correlation_id", correlationID, "event_id", eventID, "command", "draw", "error", err.Error())
@@ -294,7 +294,8 @@ func handleDiscord(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		if err := publishDiscord(ctx, cmd, eventID, correlationID); err != nil {
 			logger.ErrorContext(r.Context(), "publication impossible", "correlation_id", correlationID, "event_id", eventID, "command", cmd.Command, "error", err.Error())
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "file indisponible", "correlation_id": correlationID})
+			// un statut d'erreur s'afficherait « L'application ne répond plus » : on le dit en clair
+			discordReply(w, "Commande indisponible pour le moment, réessayez dans un instant.", true)
 			return
 		}
 
