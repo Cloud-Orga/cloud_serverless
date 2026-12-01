@@ -19,6 +19,8 @@ locals {
   ])
 }
 
+# Active chaque API de la liste ci-dessus (une ressource par API) ; sans elles les autres ressources échouent sur un
+# projet neuf.
 resource "google_project_service" "apis" {
   for_each = local.required_apis
 

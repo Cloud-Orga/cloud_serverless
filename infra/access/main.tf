@@ -1,5 +1,7 @@
 # main.tf
 
+# Pool d'identités « GitHub Actions » : l'entrée des jetons OIDC émis par GitHub. C'est ce qui permet à la CI de se
+# connecter à GCP sans aucune clé stockée.
 resource "google_iam_workload_identity_pool" "github" {
   workload_identity_pool_id = "github"
   display_name              = "GitHub Actions"
@@ -7,6 +9,8 @@ resource "google_iam_workload_identity_pool" "github" {
   depends_on = [google_project_service.bootstrap]
 }
 
+# Fournisseur OIDC du pool : il fait confiance aux jetons de GitHub Actions, mais seulement à ceux du dépôt
+# `github_repo` (condition sur assertion.repository). Un jeton d'un autre dépôt est refusé.
 resource "google_iam_workload_identity_pool_provider" "github" {
   workload_identity_pool_id          = google_iam_workload_identity_pool.github.workload_identity_pool_id
   workload_identity_pool_provider_id = "github-oidc"
@@ -23,6 +27,8 @@ resource "google_iam_workload_identity_pool_provider" "github" {
   attribute_condition = "assertion.repository == \"${var.github_repo}\""
 }
 
+# Compte de service que la CI endosse pour déployer avec Terraform. Ses rôles sont donnés plus bas ; aucune clé
+# n'existe pour lui.
 resource "google_service_account" "github_deployer" {
   account_id   = "github-deployer"
   display_name = "Déploiement depuis GitHub Actions"
@@ -30,6 +36,8 @@ resource "google_service_account" "github_deployer" {
   depends_on = [google_project_service.bootstrap]
 }
 
+# Autorise les jetons du dépôt GitHub (reçus par le pool) à endosser le compte github-deployer : c'est le lien entre
+# l'identité GitHub et le compte de service.
 resource "google_service_account_iam_member" "github_deployer_wif" {
   service_account_id = google_service_account.github_deployer.name
   role               = "roles/iam.workloadIdentityUser"
@@ -154,6 +162,8 @@ locals {
   ])
 }
 
+# Donne au déployeur chaque rôle de la liste ci-dessus (un binding par rôle) : ce qu'il lui faut pour déployer les
+# stacks serverless, frontend et observability.
 resource "google_project_iam_member" "github_deployer_serverless" {
   for_each = local.github_deployer_serverless_roles
 

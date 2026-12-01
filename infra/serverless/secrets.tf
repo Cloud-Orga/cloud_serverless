@@ -1,10 +1,13 @@
 # secrets.tf
 
+# Active l'API Secret Manager.
 resource "google_project_service" "secretmanager" {
   service            = "secretmanager.googleapis.com"
   disable_on_destroy = false
 }
 
+# Le secret `discord-public-key` : la clé publique de l'application Discord, qui sert à vérifier les signatures. Ici
+# le contenant ; la valeur est écrite par la ressource suivante. Seul `discord-proxy` peut le lire.
 resource "google_secret_manager_secret" "discord_public_key" {
   secret_id = "discord-public-key"
 

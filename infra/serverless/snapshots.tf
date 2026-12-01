@@ -4,6 +4,7 @@
 # appelle create-snapshot, qui met à jour dans un bucket PRIVÉ une image par bloc de 500 x 500 pixels
 # (uniquement les blocs modifiés). Le front et Discord y accèdent par des URL signées, jamais par un bucket public.
 
+# Active l'API Cloud Scheduler (le planificateur), utilisée pour les snapshots et pour la sonde de la gateway.
 resource "google_project_service" "cloudscheduler" {
   service            = "cloudscheduler.googleapis.com"
   disable_on_destroy = false
@@ -11,6 +12,8 @@ resource "google_project_service" "cloudscheduler" {
 
 # --- bucket privé -----------------------------------------------------------------------------------------
 
+# Bucket des images (`tiles/`, `meta/`, `snapshots/`, `get/`) : privé, versionné (une version remplacée est gardée 7
+# jours), `get/` supprimé après 1 jour.
 resource "google_storage_bucket" "snapshots" {
   name                        = "${var.project_id}-snapshots"
   location                    = var.region
@@ -50,6 +53,8 @@ resource "google_storage_bucket" "snapshots" {
 
 # --- topic, souscription et file d'erreurs ---------------------------------------------------------------
 
+# Topic `snapshot` : l'ordre de fabriquer les images. Publié par Cloud Scheduler (toutes les 5 minutes) et par
+# `admin-cmd` (après un /admin clear), consommé par `create-snapshot`.
 resource "google_pubsub_topic" "snapshot" {
   name                       = "snapshot"
   message_retention_duration = "604800s"
@@ -57,6 +62,7 @@ resource "google_pubsub_topic" "snapshot" {
   depends_on = [google_project_service.pubsub]
 }
 
+# Topic de la file d'erreurs des snapshots : il reçoit un message après 5 tentatives échouées.
 resource "google_pubsub_topic" "snapshot_dlq" {
   name                       = "snapshot-dlq"
   message_retention_duration = "604800s"
@@ -64,6 +70,7 @@ resource "google_pubsub_topic" "snapshot_dlq" {
   depends_on = [google_project_service.pubsub]
 }
 
+# Souscription de garde de la file d'erreurs des snapshots (7 jours ; rejouable avec scripts/replay_dlq.py).
 resource "google_pubsub_subscription" "snapshot_dlq_hold" {
   name  = "snapshot-dlq-hold"
   topic = google_pubsub_topic.snapshot_dlq.id
@@ -75,6 +82,8 @@ resource "google_pubsub_subscription" "snapshot_dlq_hold" {
   }
 }
 
+# Souscription push de `create-snapshot` sur `snapshot` : Pub/Sub appelle la fonction avec un jeton OIDC et envoie
+# en file d'erreurs après 5 échecs.
 resource "google_pubsub_subscription" "snapshot_worker" {
   name  = "snapshot-worker"
   topic = google_pubsub_topic.snapshot.id
@@ -111,12 +120,14 @@ resource "google_pubsub_subscription" "snapshot_worker" {
   ]
 }
 
+# Autorise Pub/Sub à publier dans la file d'erreurs des snapshots.
 resource "google_pubsub_topic_iam_member" "snapshot_dlq_publisher" {
   topic  = google_pubsub_topic.snapshot_dlq.id
   role   = "roles/pubsub.publisher"
   member = google_project_service_identity.pubsub.member
 }
 
+# Autorise Pub/Sub à acquitter les messages de la souscription `snapshot-worker`.
 resource "google_pubsub_subscription_iam_member" "snapshot_worker_subscriber" {
   subscription = google_pubsub_subscription.snapshot_worker.id
   role         = "roles/pubsub.subscriber"
@@ -125,6 +136,8 @@ resource "google_pubsub_subscription_iam_member" "snapshot_worker_subscriber" {
 
 # --- planificateur ----------------------------------------------------------------------------------------
 
+# Le job Cloud Scheduler `snapshot-every-5-minutes` : publie un message vide sur `snapshot` à la fréquence de la
+# variable `snapshot_schedule`.
 resource "google_cloud_scheduler_job" "snapshot" {
   name        = "snapshot-every-5-minutes"
   description = "Déclenche create-snapshot (images des blocs modifiés)"
@@ -143,6 +156,8 @@ resource "google_cloud_scheduler_job" "snapshot" {
 
 # --- fonction ---------------------------------------------------------------------------------------------
 
+# Fonction `create-snapshot` : lit dans Firestore les pixels modifiés depuis le dernier passage et réécrit les
+# tuiles du bucket. Une seule instance à la fois.
 module "create_snapshot" {
   source               = "./modules/function"
   trace_sampling_ratio = var.trace_sampling_ratio
@@ -241,6 +256,7 @@ resource "google_service_account_iam_member" "render_grid_signs_links" {
   member             = module.render_grid.service_account_member
 }
 
+# Autorise le compte des appels push de Pub/Sub à invoquer `render-grid` : c'est son seul appelant.
 resource "google_cloud_run_v2_service_iam_member" "push_invokes_render_grid" {
   project  = var.project_id
   location = var.region
@@ -290,6 +306,7 @@ resource "google_pubsub_subscription" "discord_command_grid" {
   ]
 }
 
+# Autorise Pub/Sub à acquitter les messages de la souscription `discord-command-grid`.
 resource "google_pubsub_subscription_iam_member" "discord_command_grid_subscriber" {
   subscription = google_pubsub_subscription.discord_command_grid.id
   role         = "roles/pubsub.subscriber"

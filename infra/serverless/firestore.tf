@@ -1,10 +1,13 @@
 # firestore.tf
 
+# Active l'API Firestore.
 resource "google_project_service" "firestore" {
   service            = "firestore.googleapis.com"
   disable_on_destroy = false
 }
 
+# La base Firestore (mode natif, base `(default)`, région du projet) : l'état vivant du canevas. La suppression est
+# autorisée pour que l'environnement puisse être détruit.
 resource "google_firestore_database" "main" {
   name        = "(default)"
   location_id = var.region
@@ -44,6 +47,9 @@ resource "google_project_service" "firebaserules" {
   disable_on_destroy = false
 }
 
+# Le jeu de règles de sécurité Firestore, pour les navigateurs : `pixels` lisible et jamais modifiable,
+# `config/state` et `ratelimits/{user}` lisibles un document à la fois, tout le reste fermé. Les fonctions ne sont
+# pas soumises aux règles.
 resource "google_firebaserules_ruleset" "firestore" {
   source {
     files {
@@ -74,6 +80,7 @@ resource "google_firebaserules_ruleset" "firestore" {
   depends_on = [google_firestore_database.main, google_project_service.firebaserules]
 }
 
+# Publie le jeu de règles ci-dessus sur la base : sans cette « release », les règles ne sont pas appliquées.
 resource "google_firebaserules_release" "firestore" {
   name         = "cloud.firestore"
   ruleset_name = google_firebaserules_ruleset.firestore.name
