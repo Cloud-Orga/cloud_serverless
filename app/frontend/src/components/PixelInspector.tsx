@@ -134,7 +134,7 @@ function PixelDetails({ info }: { info: PixelInfo }) {
                         </span>
                     </Row>
                     <Row label="Auteur">
-                        <Author userId={info.userId} />
+                        <Author userId={info.userId} userName={info.userName} userAvatar={info.userAvatar} />
                     </Row>
                     <Row label="Modifié">
                         <RelativeTime ms={info.updatedAtMs} />
@@ -158,7 +158,7 @@ function CompactDetails({ info }: { info: PixelInfo }) {
                 <span className="inline-flex max-w-full items-center gap-1.5 align-middle">
                     <span>{colorLabel(info.color)}</span>
                     <span aria-hidden="true" className="text-gray-500">·</span>
-                    <span className="truncate">{me && me.id === info.userId ? 'Vous' : `Discord ${info.userId}`}</span>
+                    <span className="truncate">{me && me.id === info.userId ? 'Vous' : info.userName ? `@${info.userName}` : `Discord ${info.userId}`}</span>
                     <span aria-hidden="true" className="text-gray-500">·</span>
                     <RelativeTime ms={info.updatedAtMs} />
                 </span>
@@ -166,7 +166,7 @@ function CompactDetails({ info }: { info: PixelInfo }) {
     }
 }
 
-function Author({ userId }: { userId: string }) {
+function Author({ userId, userName, userAvatar }: { userId: string; userName: string | null; userAvatar: string | null }) {
     const me = useAuthStore((s) => s.user);
 
     if (me && me.id === userId) {
@@ -178,6 +178,23 @@ function Author({ userId }: { userId: string }) {
         );
     }
 
+    if (userName) {
+        return (
+            <a
+                href={`https://discord.com/users/${encodeURIComponent(userId)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex min-w-0 items-center gap-2 rounded underline-offset-2 hover:underline"
+            >
+                <img src={getAvatarUrl({ id: userId, avatar: userAvatar }, 32)} alt="" className="size-4 shrink-0 rounded-full" />
+                <span className="truncate">@{userName}</span>
+                <ExternalLink size={12} aria-hidden="true" className="shrink-0 text-gray-400" />
+                <span className="sr-only">(profil Discord, nouvel onglet)</span>
+            </a>
+        );
+    }
+
+    // Pixels drawn before the author's name was stored
     return (
         <span className="flex flex-col gap-0.5">
             <span>Utilisateur Discord</span>

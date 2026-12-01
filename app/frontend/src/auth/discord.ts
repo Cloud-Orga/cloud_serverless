@@ -83,11 +83,12 @@ export async function fetchCurrentUser(accessToken: string): Promise<DiscordUser
     return response.json();
 }
 
-export function getAvatarUrl(user: DiscordUser, size = 128): string {
+export function getAvatarUrl(user: Pick<DiscordUser, 'id' | 'avatar'>, size = 128): string {
     if (user.avatar) {
         const ext = user.avatar.startsWith('a_') ? 'gif' : 'png';
-        return `${CDN_URL}/avatars/${user.id}/${user.avatar}.${ext}?size=${size}`;
+        return `${CDN_URL}/avatars/${encodeURIComponent(user.id)}/${encodeURIComponent(user.avatar)}.${ext}?size=${size}`;
     }
-    const index = Number((BigInt(user.id) >> BigInt(22)) % BigInt(6));
+    // Default avatar picked from the id, as Discord does; any id that is not a snowflake gets the first one
+    const index = /^\d+$/.test(user.id) ? Number((BigInt(user.id) >> BigInt(22)) % BigInt(6)) : 0;
     return `${CDN_URL}/embed/avatars/${index}.png`;
 }

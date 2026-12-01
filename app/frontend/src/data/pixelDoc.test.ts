@@ -48,7 +48,7 @@ describe('watchPixel', () => {
         const data = { x: 12, y: 34, color: 5, user_id: '1234', updated_at: Timestamp.fromMillis(1_700_000_000_000) };
         sdk.observers[0].next(present(data, true));
         sdk.observers[0].next(present(data, false)); // metadata-only change: not repeated
-        expect(seen).toEqual([{ status: 'loading' }, { status: 'ready', color: 5, userId: '1234', updatedAtMs: 1_700_000_000_000 }]);
+        expect(seen).toEqual([{ status: 'loading' }, { status: 'ready', color: 5, userId: '1234', updatedAtMs: 1_700_000_000_000, userName: null, userAvatar: null }]);
     });
 
     it('reports a pixel drawn before the last clear as empty', () => {
@@ -59,8 +59,15 @@ describe('watchPixel', () => {
         expect(seen).toEqual([
             { status: 'loading' },
             { status: 'empty' },
-            { status: 'ready', color: 6, userId: '1', updatedAtMs: 3_000 },
+            { status: 'ready', color: 6, userId: '1', updatedAtMs: 3_000, userName: null, userAvatar: null },
         ]);
+    });
+
+    it('reads the author name and avatar when the pixel has them', () => {
+        const seen: PixelInfo[] = [];
+        watchPixel(3, 4, (i) => seen.push(i));
+        sdk.observers[0].next(present({ x: 3, y: 4, color: 2, user_id: '42', user_name: 'alice', user_avatar: 'abc', updated_at: Timestamp.fromMillis(5) }));
+        expect(seen[1]).toEqual({ status: 'ready', color: 2, userId: '42', updatedAtMs: 5, userName: 'alice', userAvatar: 'abc' });
     });
 
     it('reports empty only once the server confirms the document is missing', () => {
