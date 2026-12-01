@@ -258,7 +258,7 @@ func ratelimitCmd(options string) adminCommand {
 func TestRatelimitDUnUtilisateur(t *testing.T) {
 	state := &fakeState{}
 	msg, err := process(context.Background(), testDeps(state), ratelimitCmd(`[{"name":"limit","value":5},{"name":"user","value":"u7"}]`), publishedAt)
-	if err != nil || state.userLimits["u7"] != 5 || state.defaultLimit != nil || msg != "Limite de <@u7> : 5 pixels par minute. Prise en compte en moins de 10 secondes." {
+	if err != nil || state.userLimits["u7"] != 5 || state.defaultLimit != nil || msg != "Limite de <@u7> : 5 pixels par minute." {
 		t.Errorf("msg=%q err=%v state=%+v", msg, err, state)
 	}
 }
@@ -266,7 +266,7 @@ func TestRatelimitDUnUtilisateur(t *testing.T) {
 func TestRatelimitGlobale(t *testing.T) {
 	state := &fakeState{}
 	msg, err := process(context.Background(), testDeps(state), ratelimitCmd(`[{"name":"limit","value":30}]`), publishedAt)
-	if err != nil || state.defaultLimit == nil || *state.defaultLimit != 30 || len(state.userLimits) != 0 || !strings.HasPrefix(msg, "Limite par défaut : 30") {
+	if err != nil || state.defaultLimit == nil || *state.defaultLimit != 30 || len(state.userLimits) != 0 || msg != "Limite par défaut : 30 pixels par minute." {
 		t.Errorf("msg=%q err=%v state=%+v", msg, err, state)
 	}
 }

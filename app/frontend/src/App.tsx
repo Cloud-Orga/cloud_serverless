@@ -31,6 +31,7 @@ export default function App() {
  *   [map card      ] [profile]   [map card] [toasts, profile]   [map card] [toasts] [profile]
  *   [toasts                  ]
  *   ...canvas...                 ...canvas...                   ...canvas...
+ *   [pause banner            ]       [pause banner]                  [pause banner]
  *   [toolbar                 ]          [toolbar]                       [toolbar]
  *
  * The map card (top left) groups coordinates, "Aller à", zoom and the selected
@@ -50,7 +51,6 @@ function Shell() {
 
             <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col gap-2 p-3 sm:p-4">
                 <EnvBanner missing={MISSING_ENV} />
-                <PauseBanner />
                 <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 lg:grid-cols-[auto_minmax(0,1fr)_auto]">
                     <div ref={topRef} className="flex min-w-0 flex-col items-start">
                         <MapCard compact={short} />
@@ -67,6 +67,7 @@ function Shell() {
             </div>
 
             <div ref={bottomRef} className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex flex-col items-center gap-2 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-4 sm:pb-[max(1rem,env(safe-area-inset-bottom))]">
+                <PauseBanner />
                 <Toolbar />
             </div>
         </div>
