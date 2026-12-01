@@ -27,6 +27,8 @@ is found and overwritten without a search. An empty cell has no document.
 | `x`, `y` | integer | coordinates, 0 to 9999 |
 | `color` | integer | palette number (1 to 16), **not** an RGB value |
 | `user_id` | string | the Discord identifier of the author |
+| `user_name` | string | the author's Discord username (the @), shown in the inspector; absent on older pixels |
+| `user_avatar` | string | the author's Discord avatar hash; absent when the author has the default avatar |
 | `chunk` | string | the 500 × 500 block, `cx_cy` (for example `9_10`), computed from `x` and `y` |
 | `updated_at` | timestamp | **the time the message was published**, not the time of the write |
 

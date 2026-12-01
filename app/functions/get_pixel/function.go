@@ -16,25 +16,29 @@ const gridSize = 10000
 
 // pixelData est le document Firestore pixels/{x}_{y}, tel que l'écrit draw-pixel.
 type pixelData struct {
-	X         int
-	Y         int
-	Color     int
-	UserID    string
-	Chunk     string
-	UpdatedAt time.Time
+	X          int
+	Y          int
+	Color      int
+	UserID     string
+	UserName   string
+	UserAvatar string
+	Chunk      string
+	UpdatedAt  time.Time
 }
 
 // pixelResponse est la réponse JSON. Une case jamais dessinée est une réponse normale (200),
 // pas une erreur : color vaut 0, comme dans la palette (0 = vide), et le reste est omis.
 type pixelResponse struct {
-	X         int        `json:"x"`
-	Y         int        `json:"y"`
-	Color     int        `json:"color"`
-	ColorName string     `json:"color_name"`
-	Empty     bool       `json:"empty"`
-	UserID    string     `json:"user_id,omitempty"`
-	Chunk     string     `json:"chunk,omitempty"`
-	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+	X          int        `json:"x"`
+	Y          int        `json:"y"`
+	Color      int        `json:"color"`
+	ColorName  string     `json:"color_name"`
+	Empty      bool       `json:"empty"`
+	UserID     string     `json:"user_id,omitempty"`
+	UserName   string     `json:"user_name,omitempty"`
+	UserAvatar string     `json:"user_avatar,omitempty"`
+	Chunk      string     `json:"chunk,omitempty"`
+	UpdatedAt  *time.Time `json:"updated_at,omitempty"`
 }
 
 func init() {
@@ -86,6 +90,8 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		resp.Color = px.Color
 		resp.ColorName = colorName(px.Color)
 		resp.UserID = px.UserID
+		resp.UserName = px.UserName
+		resp.UserAvatar = px.UserAvatar
 		resp.Chunk = px.Chunk
 		resp.UpdatedAt = &px.UpdatedAt
 	}

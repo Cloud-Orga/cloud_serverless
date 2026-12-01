@@ -115,7 +115,7 @@ x-api-key: <key>
   "x": 4975, "y": 5065,
   "color": 3, "color_name": "Gris",
   "empty": false,
-  "user_id": "2674…", "chunk": "9_10",
+  "user_id": "2674…", "user_name": "psyko", "user_avatar": "a1b2…", "chunk": "9_10",
   "updated_at": "2026-11-30T14:58:24.745Z"
 }
 ```
