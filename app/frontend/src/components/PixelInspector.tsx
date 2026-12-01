@@ -6,6 +6,7 @@ import { getAvatarUrl } from '../auth/discord';
 import { canvasCommands } from '../runtime/bridge';
 import { colorHex, colorLabel, EMPTY_COLOR_ID } from '../palette';
 import { usePixelInfo } from '../hooks/usePixelInfo';
+import { useUserProfile } from '../hooks/useUserProfile';
 import { useNow } from '../hooks/useNow';
 import { buildPixelLink, formatDateTime, formatRelativeTime } from '../lib/format';
 import type { PixelInfo } from '../types';
@@ -134,7 +135,7 @@ function PixelDetails({ info }: { info: PixelInfo }) {
                         </span>
                     </Row>
                     <Row label="Auteur">
-                        <Author userId={info.userId} userName={info.userName} userAvatar={info.userAvatar} />
+                        <Author userId={info.userId} />
                     </Row>
                     <Row label="Modifié">
                         <RelativeTime ms={info.updatedAtMs} />
@@ -146,6 +147,8 @@ function PixelDetails({ info }: { info: PixelInfo }) {
 
 function CompactDetails({ info }: { info: PixelInfo }) {
     const me = useAuthStore((s) => s.user);
+    const other = info.status === 'ready' && !(me && me.id === info.userId) ? info.userId : null;
+    const profile = useUserProfile(other);
     switch (info.status) {
         case 'loading':
             return <span className="text-gray-400">Chargement…</span>;
@@ -158,7 +161,7 @@ function CompactDetails({ info }: { info: PixelInfo }) {
                 <span className="inline-flex max-w-full items-center gap-1.5 align-middle">
                     <span>{colorLabel(info.color)}</span>
                     <span aria-hidden="true" className="text-gray-500">·</span>
-                    <span className="truncate">{me && me.id === info.userId ? 'Vous' : info.userName ? `@${info.userName}` : `Discord ${info.userId}`}</span>
+                    <span className="truncate">{other === null ? 'Vous' : profile ? `@${profile.name}` : `Discord ${info.userId}`}</span>
                     <span aria-hidden="true" className="text-gray-500">·</span>
                     <RelativeTime ms={info.updatedAtMs} />
                 </span>
@@ -166,8 +169,11 @@ function CompactDetails({ info }: { info: PixelInfo }) {
     }
 }
 
-function Author({ userId, userName, userAvatar }: { userId: string; userName: string | null; userAvatar: string | null }) {
+function Author({ userId }: { userId: string }) {
     const me = useAuthStore((s) => s.user);
+    const profile = useUserProfile(me && me.id === userId ? null : userId);
+    const userName = profile?.name ?? null;
+    const userAvatar = profile?.avatar ?? null;
 
     if (me && me.id === userId) {
         return (
@@ -200,7 +206,7 @@ function Author({ userId, userName, userAvatar }: { userId: string; userName: st
         );
     }
 
-    // Pixels drawn before the author's name was stored
+    // Loading, or an author who hasn't drawn since names were recorded
     return (
         <span className="flex flex-col gap-0.5">
             <span>Utilisateur Discord</span>

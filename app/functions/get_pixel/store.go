@@ -43,18 +43,33 @@ func loadFirestore(ctx context.Context, x, y int) (pixelData, bool, error) {
 
 	// Champs de draw-pixel : color est un entier, les autres des chaînes / une date
 	var doc struct {
-		X          int       `firestore:"x"`
-		Y          int       `firestore:"y"`
-		Color      int       `firestore:"color"`
-		UserID     string    `firestore:"user_id"`
-		UserName   string    `firestore:"user_name"`
-		UserAvatar string    `firestore:"user_avatar"`
-		Chunk      string    `firestore:"chunk"`
-		UpdatedAt  time.Time `firestore:"updated_at"`
+		X         int       `firestore:"x"`
+		Y         int       `firestore:"y"`
+		Color     int       `firestore:"color"`
+		UserID    string    `firestore:"user_id"`
+		Chunk     string    `firestore:"chunk"`
+		UpdatedAt time.Time `firestore:"updated_at"`
 	}
 	if err := snap.DataTo(&doc); err != nil {
 		return pixelData{}, false, fmt.Errorf("document illisible: %w", err)
 	}
-	return pixelData{X: doc.X, Y: doc.Y, Color: doc.Color, UserID: doc.UserID, UserName: doc.UserName,
-		UserAvatar: doc.UserAvatar, Chunk: doc.Chunk, UpdatedAt: doc.UpdatedAt}, true, nil
+	return pixelData{X: doc.X, Y: doc.Y, Color: doc.Color, UserID: doc.UserID, Chunk: doc.Chunk, UpdatedAt: doc.UpdatedAt}, true, nil
+}
+
+// loadAuthorFirestore lit users/{id} (nom et avatar Discord écrits par draw-pixel) ; vide s'il n'existe pas.
+func loadAuthorFirestore(ctx context.Context, userID string) (name, avatar string, err error) {
+	c, err := getClient()
+	if err != nil {
+		return "", "", err
+	}
+	snap, err := c.Collection("users").Doc(userID).Get(ctx)
+	if status.Code(err) == codes.NotFound {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	name, _ = snap.Data()["name"].(string)
+	avatar, _ = snap.Data()["avatar"].(string)
+	return name, avatar, nil
 }

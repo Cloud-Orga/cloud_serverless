@@ -16,14 +16,12 @@ const gridSize = 10000
 
 // pixelData est le document Firestore pixels/{x}_{y}, tel que l'écrit draw-pixel.
 type pixelData struct {
-	X          int
-	Y          int
-	Color      int
-	UserID     string
-	UserName   string
-	UserAvatar string
-	Chunk      string
-	UpdatedAt  time.Time
+	X         int
+	Y         int
+	Color     int
+	UserID    string
+	Chunk     string
+	UpdatedAt time.Time
 }
 
 // pixelResponse est la réponse JSON. Une case jamais dessinée est une réponse normale (200),
@@ -90,8 +88,12 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		resp.Color = px.Color
 		resp.ColorName = colorName(px.Color)
 		resp.UserID = px.UserID
-		resp.UserName = px.UserName
-		resp.UserAvatar = px.UserAvatar
+		// l'auteur est un plus : une panne de cette lecture n'empêche pas la réponse
+		if name, avatar, err := loadAuthor(ctx, px.UserID); err != nil {
+			logger.Warn("auteur illisible", "user_id", px.UserID, "error", err.Error())
+		} else {
+			resp.UserName, resp.UserAvatar = name, avatar
+		}
 		resp.Chunk = px.Chunk
 		resp.UpdatedAt = &px.UpdatedAt
 	}
@@ -119,3 +121,6 @@ func parseCoords(r *http.Request) (x, y int, ok bool) {
 
 // load est une variable pour que les tests remplacent la vraie lecture (comme "save" dans draw-pixel).
 var load = loadFirestore
+
+// loadAuthor est une variable pour la même raison.
+var loadAuthor = loadAuthorFirestore

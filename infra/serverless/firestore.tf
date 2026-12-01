@@ -40,9 +40,8 @@ resource "google_firestore_index" "pixels_chunk_updated_at" {
 # --- Lecture temps réel par le front ---------------------------------------------------------
 # Le navigateur écoute seulement les chunks qu'il affiche (onSnapshot). Il LIT la collection pixels :
 # toute écriture directe est refusée, elles passent toutes par la gateway puis la file (exigence du sujet).
-# config/state et ratelimits/{user} se lisent document par document (jamais en liste) ; le reste est fermé.
-# ratelimits/{user} ne contient que des compteurs ; les pixels exposent déjà l'identifiant, le nom et l'avatar
-# Discord de leur auteur, des informations publiques sur Discord.
+# config/state, ratelimits/{user} et users/{user} se lisent document par document (jamais en liste) ; le reste est
+# fermé. Ils ne contiennent que des compteurs et le nom et l'avatar Discord des auteurs, publics sur Discord.
 resource "google_project_service" "firebaserules" {
   service            = "firebaserules.googleapis.com"
   disable_on_destroy = false
@@ -67,6 +66,9 @@ resource "google_firebaserules_ruleset" "firestore" {
               allow get: if true;
             }
             match /ratelimits/{user} {
+              allow get: if true;
+            }
+            match /users/{user} {
               allow get: if true;
             }
             match /{document=**} {

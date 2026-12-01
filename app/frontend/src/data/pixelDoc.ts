@@ -50,8 +50,6 @@ export function watchPixel(x: number, y: number, cb: (info: PixelInfo) => void, 
                     color: paletteColor(data.color),
                     userId: typeof data.user_id === 'string' ? data.user_id : '',
                     updatedAtMs,
-                    userName: typeof data.user_name === 'string' && data.user_name ? data.user_name : null,
-                    userAvatar: typeof data.user_avatar === 'string' && data.user_avatar ? data.user_avatar : null,
                 });
             },
             error: (e) => emit({ status: 'error', message: e.message || e.code }),
@@ -72,8 +70,7 @@ export function watchPixel(x: number, y: number, cb: (info: PixelInfo) => void, 
 function samePixelInfo(a: PixelInfo, b: PixelInfo): boolean {
     if (a.status !== b.status) return false;
     if (a.status === 'ready' && b.status === 'ready') {
-        return a.color === b.color && a.userId === b.userId && a.updatedAtMs === b.updatedAtMs &&
-            a.userName === b.userName && a.userAvatar === b.userAvatar;
+        return a.color === b.color && a.userId === b.userId && a.updatedAtMs === b.updatedAtMs;
     }
     if (a.status === 'error' && b.status === 'error') return a.message === b.message;
     return true;

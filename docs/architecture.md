@@ -97,7 +97,7 @@ The details of each store are in the storage document. In short:
 
 | Store | Holds | Written by | Read by |
 | --- | --- | --- | --- |
-| **Firestore** (`(default)`, native mode) | `pixels/{x}_{y}`, `ratelimits/{user}`, `config/state` | `draw-pixel`, `admin-cmd` | the front (real time), `get-pixel`, `create-snapshot`, `draw-pixel`, both proxies, `admin-cmd` |
+| **Firestore** (`(default)`, native mode) | `pixels/{x}_{y}`, `ratelimits/{user}`, `config/state`, `users/{user}` | `draw-pixel`, `admin-cmd` | the front (real time), `get-pixel`, `create-snapshot`, `draw-pixel`, both proxies, `admin-cmd` |
 | **Bucket `<project>-snapshots`** (private, versioned) | `tiles/`, `meta/last_snapshot.json`, `snapshots/`, `get/` | `create-snapshot` (`tiles/`, `meta/`), `render-grid` (`snapshots/`, `get/`) | `create-snapshot` (`tiles/`, `meta/`), `render-grid` (`tiles/`, `meta/`) |
 | **Secret Manager** | `discord-public-key` | Terraform | `discord-proxy` |
 | **Bucket `functions_src`** | the zipped source of each function | Terraform | Cloud Run functions build |
@@ -243,8 +243,8 @@ Tunable settings (all have a default in `variable.tf`):
   never stored: it is typed once into a script to register the commands. CI authenticates with OIDC.
 - **Reads from the browser are a deliberate exception.** The front listens to Firestore directly for the real-time
   display instead of polling the API; every write goes through the gateway. The security rules enforce it: `pixels`
-  can be read by anyone (there is no secret in a pixel) and never written, `config/state` and `ratelimits/{user}`
-  can only be read one document at a time (no listing), and everything else is closed.
+  can be read by anyone (there is no secret in a pixel) and never written, `config/state`, `ratelimits/{user}` and
+  `users/{user}` can only be read one document at a time (no listing), and everything else is closed.
 - **Private bucket.** Images are never public: Discord receives the image itself or a signed, temporary link.
 
 ## 6. Where is the code

@@ -143,4 +143,4 @@ export type PixelInfo =
     | { status: 'loading' }
     | { status: 'empty' }                       // document does not exist: never painted
     | { status: 'error'; message: string }
-    | { status: 'ready'; color: number; userId: string; updatedAtMs: number; userName: string | null; userAvatar: string | null };
+    | { status: 'ready'; color: number; userId: string; updatedAtMs: number };

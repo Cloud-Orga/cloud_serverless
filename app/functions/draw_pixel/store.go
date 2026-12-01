@@ -91,7 +91,7 @@ func pixelIsStale(snap *firestore.DocumentSnapshot, at time.Time) bool {
 }
 
 func pixelData(evt drawEvent, at time.Time) map[string]any {
-	data := map[string]any{
+	return map[string]any{
 		"x":          evt.X,
 		"y":          evt.Y,
 		"color":      evt.Color,
@@ -99,14 +99,6 @@ func pixelData(evt drawEvent, at time.Time) map[string]any {
 		"chunk":      chunkID(evt.X, evt.Y),
 		"updated_at": at,
 	}
-	// Set remplace tout le document : l'auteur précédent ne reste jamais sur le pixel d'un autre
-	if name, avatar := author(evt); name != "" {
-		data["user_name"] = name
-		if avatar != "" {
-			data["user_avatar"] = avatar
-		}
-	}
-	return data
 }
 
 // savePixel : le pixel seul, sans compteur.

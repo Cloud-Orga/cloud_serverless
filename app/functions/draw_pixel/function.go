@@ -165,6 +165,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	inst.recordProcessed(ctx, outcomeWritten)
 	inst.recordQueueLatency(ctx, env.Message.PublishTime)
 	span.SetAttributes(attribute.String("pixel.outcome", outcomeWritten))
+	rememberAuthor(ctx, evt)
 	logger.InfoContext(ctx, "pixel traité", "message_id", messageID, "correlation_id", correlationID, "user_id", evt.UserID, "x", evt.X, "y", evt.Y)
 	w.WriteHeader(http.StatusOK)
 }

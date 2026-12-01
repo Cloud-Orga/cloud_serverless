@@ -16,6 +16,7 @@ func TestMain(m *testing.M) {
 	_ = os.Setenv("PALETTE_JSON", `{"colors":[{"id":1,"name":"rouge"},{"id":2,"name":"bleu"}]}`)
 	_ = os.Setenv("ALLOWED_ORIGINS", "http://localhost:3000")
 	readCleared = func(context.Context) (time.Time, error) { return time.Time{}, nil }
+	loadAuthor = func(context.Context, string) (string, string, error) { return "", "", nil }
 	os.Exit(m.Run())
 }
 
@@ -54,7 +55,11 @@ func TestPixelExistant(t *testing.T) {
 }
 
 func TestPixelAvecAuteur(t *testing.T) {
-	stubLoad(t, pixelData{X: 3, Y: 4, Color: 2, UserID: "42", UserName: "alice", UserAvatar: "abc", UpdatedAt: time.Now()}, true, nil)
+	stubLoad(t, pixelData{X: 3, Y: 4, Color: 2, UserID: "42", UpdatedAt: time.Now()}, true, nil)
+	old := loadAuthor
+	t.Cleanup(func() { loadAuthor = old })
+
+	loadAuthor = func(_ context.Context, id string) (string, string, error) { return "alice", "abc", nil }
 	var got map[string]any
 	if err := json.Unmarshal(get("/pixel?x=3&y=4", nil).Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
@@ -63,13 +68,16 @@ func TestPixelAvecAuteur(t *testing.T) {
 		t.Errorf("réponse = %v", got)
 	}
 
-	stubLoad(t, pixelData{X: 3, Y: 4, Color: 2, UserID: "42", UpdatedAt: time.Now()}, true, nil)
+	loadAuthor = func(context.Context, string) (string, string, error) {
+		return "", "", errors.New("firestore indisponible")
+	}
+	rec := get("/pixel?x=3&y=4", nil)
 	got = nil
-	if err := json.Unmarshal(get("/pixel?x=3&y=4", nil).Body.Bytes(), &got); err != nil {
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := got["user_name"]; ok {
-		t.Errorf("un ancien pixel ne doit pas avoir de user_name : %v", got)
+	if _, ok := got["user_name"]; ok || rec.Code != 200 {
+		t.Errorf("statut=%d réponse=%v : un auteur illisible ne doit pas empêcher la réponse", rec.Code, got)
 	}
 }
 
