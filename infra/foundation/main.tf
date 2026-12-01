@@ -1,10 +1,12 @@
 # main.tf
 
+# The project's VPC network, in custom mode: no automatic subnets, the subnet below is the only one.
 resource "google_compute_network" "main" {
   name                    = var.vpc_name
   auto_create_subnetworks = false
 }
 
+# The subnet the cluster nodes live in, with the secondary ranges used for the pods and the services.
 resource "google_compute_subnetwork" "main" {
   name          = "${var.vpc_name}-subnet"
   network       = google_compute_network.main.id
@@ -33,6 +35,8 @@ resource "google_compute_router" "main" {
   region  = var.region
 }
 
+# The NAT itself: gives every private node outbound access to the internet through automatic addresses, and logs
+# only the errors.
 resource "google_compute_router_nat" "main" {
   name                               = "${var.vpc_name}-nat"
   router                             = google_compute_router.main.name

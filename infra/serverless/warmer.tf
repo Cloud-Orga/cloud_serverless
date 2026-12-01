@@ -7,6 +7,8 @@
 # Une requête GET /discord toutes les 5 minutes (sans clé, sans donnée, sans effet : le proxy répond 200 fixe).
 # Limite connue : ça garde une instance éveillée, pas toutes. Coût : quelques centimes par mois.
 
+# Le job Cloud Scheduler `gateway-warmer` : appelle GET /discord par la gateway à la fréquence de `warmer_schedule`,
+# pour qu'elle ne s'endorme pas (voir l'explication ci-dessus).
 resource "google_cloud_scheduler_job" "gateway_warmer" {
   name             = "gateway-warmer"
   description      = "Réchauffe la gateway pour éviter le démarrage à froid du premier /draw"

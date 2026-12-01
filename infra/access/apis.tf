@@ -12,6 +12,8 @@ locals {
   ])
 }
 
+# Active chaque API de la liste ci-dessus (une ressource par API). Sans elles, la création du pool d'identités et
+# des comptes de service échoue sur un projet neuf.
 resource "google_project_service" "bootstrap" {
   for_each = local.bootstrap_apis
 

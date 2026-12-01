@@ -94,6 +94,7 @@ resource "google_project_iam_member" "admin_cmd_datastore" {
   member  = module.admin_cmd.service_account_member
 }
 
+# Autorise le compte des appels push de Pub/Sub à invoquer `admin-cmd` : c'est son seul appelant.
 resource "google_cloud_run_v2_service_iam_member" "push_invokes_admin_cmd" {
   project  = var.project_id
   location = var.region
