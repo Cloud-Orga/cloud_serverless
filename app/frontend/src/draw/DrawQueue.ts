@@ -39,7 +39,8 @@ export interface DrawQueueOptions {
 const BACKOFF_MAX_MS = 15_000;
 const RATE_LIMIT_DEFAULT_MS = 10_000;
 const RATE_LIMIT_MAX_MS = 120_000;
-const PAUSED_RETRY_MS = 10_000;     // 423 without a config/state update (listener refused, slow)
+const PAUSED_RETRY_MS = 10_000;
+const PROXY_PAUSE_CACHE_MS = 5_000;  // the proxies keep config/state.paused this long (proxy/pause.go)     // 423 without a config/state update (listener refused, slow)
 const ERROR_DEDUP_MS = 5_000;
 const SWEEP_GRANULARITY_MS = 250;    // batches confirmation timeouts that expire close together
 const UNCONFIRMED_COLLECT_MS = 1_000; // lets a burst of timeouts gather into one message
@@ -157,6 +158,7 @@ export class DrawQueue {
     private halted = false;
     /** Admin pause seen through config/state: nothing starts until it ends */
     private held = false;
+    private resumedAt = -Infinity;
     /** Per minute: own requests the worker's count has not shown yet (oldest first), and the last count seen */
     private readonly minutes = new Map<number, { pending: Set<Reservation>; seen: number }>();
     /** The minute's budget is used: nothing starts before this time */
@@ -355,7 +357,10 @@ export class DrawQueue {
     setHeld(held: boolean): void {
         if (this.disposed || this.held === held) return;
         this.held = held;
-        if (!held) this.pausedRetryUntil = 0;
+        if (!held) {
+            this.pausedRetryUntil = 0;
+            this.resumedAt = Date.now();
+        }
         this.commit(false);
         this.pump();
     }
@@ -665,8 +670,10 @@ export class DrawQueue {
             // Normally held by config/state first; this covers a listener that is late or refused
             if (epoch === this.epoch) {
                 this.epoch++;
-                this.pausedRetryUntil = Math.max(this.pausedRetryUntil, now + PAUSED_RETRY_MS);
-                this.emitError(kind, message, detail);
+                // Right after a resume, a proxy may still serve its cached pause: retry soon, quietly
+                const justResumed = now - this.resumedAt < PROXY_PAUSE_CACHE_MS + 1_000;
+                this.pausedRetryUntil = Math.max(this.pausedRetryUntil, now + (justResumed ? 2_000 : PAUSED_RETRY_MS));
+                if (!justResumed) this.emitError(kind, message, detail);
             }
             if (e) this.requeueFront(e);
             return;

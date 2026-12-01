@@ -1,5 +1,5 @@
 import type { MouseEvent } from 'react';
-import { Check, Loader2, Pause, Timer } from 'lucide-react';
+import { Check, Loader2, Pause, Timer, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useUIStore } from '../../store';
 import { canvasCommands } from '../../runtime/bridge';
@@ -36,7 +36,7 @@ export function DrawActivity() {
         tone = 'font-medium text-amber-300';
         label = wait.label;
         if (wait.eta) details.push(wait.eta);
-        if (sending > 0) details.push(`${countLabel(sending, 'pixel')} en file`);
+        if (sending > 0) details.push(`${formatCount(sending)} en file`);
     } else if (sending > 0) {
         icon = <Loader2 size={14} className="animate-spin text-indigo-300" aria-hidden="true" />;
         tone = 'text-gray-100';
@@ -82,12 +82,15 @@ export function DrawActivity() {
                         type="button"
                         onClick={cancel}
                         disabled={queued === 0}
+                        title="Annuler la file"
                         className={
-                            'rounded-md px-1.5 py-0.5 font-medium whitespace-nowrap text-red-300 underline-offset-2 transition-colors hover:bg-red-500/15 hover:text-red-200 hover:underline ' +
+                            'inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium whitespace-nowrap text-red-300 underline-offset-2 transition-colors hover:bg-red-500/15 hover:text-red-200 hover:underline ' +
                             (queued === 0 ? 'invisible' : '')
                         }
                     >
-                        Annuler la file
+                        {/* Icon only on phones: the line keeps room for the reason and the counts */}
+                        <X size={14} aria-hidden="true" className="sm:hidden" />
+                        <span className="max-sm:sr-only">Annuler la file</span>
                     </button>
                 </div>
             </div>

@@ -22,27 +22,48 @@ export function parseServerState(data: DocumentData | undefined): ServerState {
     };
 }
 
+const RETRY_MS = 30_000;
+
 /**
  * Live config/state. A missing document, or a read refused before the rules are
  * deployed, means "not paused": drawing must never be blocked by a broken listener.
- * A clear already seen is kept: pixels older than it must not come back.
+ * A clear already seen is kept: pixels older than it must not come back. A failed
+ * listener subscribes again after 30 s.
  */
 export function watchServerState(cb: (state: ServerState) => void): () => void {
     let clearedAtMs = 0;
-    try {
-        return onSnapshot(doc(getDb(), 'config', 'state'), {
-            next: (snap) => {
-                const state = parseServerState(snap.data());
-                clearedAtMs = state.clearedAtMs;
-                cb(state);
-            },
-            error: (e) => {
-                console.warn('config/state unreadable', e.code);
-                cb({ ...DEFAULT_SERVER_STATE, clearedAtMs });
-            },
-        });
-    } catch {
-        cb(DEFAULT_SERVER_STATE);
-        return () => {};
-    }
+    let unsub: (() => void) | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let stopped = false;
+
+    const subscribe = () => {
+        retry = null;
+        if (stopped) return;
+        try {
+            unsub = onSnapshot(doc(getDb(), 'config', 'state'), { includeMetadataChanges: true }, {
+                next: (snap) => {
+                    // Offline, the SDK reports the (empty) cache as a missing document: not the real state
+                    if (snap.metadata.fromCache && !snap.exists()) return;
+                    const state = parseServerState(snap.data());
+                    clearedAtMs = state.clearedAtMs;
+                    cb(state);
+                },
+                error: (e) => {
+                    console.warn('config/state unreadable', e.code);
+                    unsub = null;
+                    cb({ ...DEFAULT_SERVER_STATE, clearedAtMs });
+                    retry = setTimeout(subscribe, RETRY_MS);
+                },
+            });
+        } catch {
+            cb(DEFAULT_SERVER_STATE);
+        }
+    };
+    subscribe();
+
+    return () => {
+        stopped = true;
+        if (retry) clearTimeout(retry);
+        unsub?.();
+    };
 }
