@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/GoogleCloudPlatform/functions-framework-go/functions"
@@ -53,9 +55,11 @@ type drawEvent struct {
 var avatarHash = regexp.MustCompile(`^(a_)?[0-9a-f]{32}$`)
 
 // author garde le nom et l'avatar seulement s'ils ont la forme de Discord : un auteur illisible n'empêche
-// pas le pixel d'être écrit, il s'affiche comme un ancien pixel (sans nom).
+// pas le pixel d'être écrit, il s'affiche comme un ancien pixel (sans nom). Les caractères invisibles ou de
+// contrôle sont refusés : ils pourraient maquiller l'affichage du nom.
 func author(evt drawEvent) (name, avatar string) {
-	if n := utf8.RuneCountInString(evt.UserName); n >= 2 && n <= 32 {
+	n := utf8.RuneCountInString(evt.UserName)
+	if n >= 2 && n <= 32 && !strings.ContainsFunc(evt.UserName, func(r rune) bool { return unicode.Is(unicode.C, r) }) {
 		name = evt.UserName
 	}
 	if avatarHash.MatchString(evt.UserAvatar) {

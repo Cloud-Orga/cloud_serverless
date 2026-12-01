@@ -53,6 +53,26 @@ func TestPixelExistant(t *testing.T) {
 	}
 }
 
+func TestPixelAvecAuteur(t *testing.T) {
+	stubLoad(t, pixelData{X: 3, Y: 4, Color: 2, UserID: "42", UserName: "alice", UserAvatar: "abc", UpdatedAt: time.Now()}, true, nil)
+	var got map[string]any
+	if err := json.Unmarshal(get("/pixel?x=3&y=4", nil).Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["user_name"] != "alice" || got["user_avatar"] != "abc" {
+		t.Errorf("réponse = %v", got)
+	}
+
+	stubLoad(t, pixelData{X: 3, Y: 4, Color: 2, UserID: "42", UpdatedAt: time.Now()}, true, nil)
+	got = nil
+	if err := json.Unmarshal(get("/pixel?x=3&y=4", nil).Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got["user_name"]; ok {
+		t.Errorf("un ancien pixel ne doit pas avoir de user_name : %v", got)
+	}
+}
+
 func TestPixelVide(t *testing.T) {
 	stubLoad(t, pixelData{}, false, nil)
 

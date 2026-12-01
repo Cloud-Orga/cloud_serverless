@@ -186,7 +186,13 @@ function Author({ userId, userName, userAvatar }: { userId: string; userName: st
                 rel="noopener noreferrer"
                 className="flex min-w-0 items-center gap-2 rounded underline-offset-2 hover:underline"
             >
-                <img src={getAvatarUrl({ id: userId, avatar: userAvatar }, 32)} alt="" className="size-4 shrink-0 rounded-full" />
+                <img
+                    src={getAvatarUrl({ id: userId, avatar: userAvatar }, 32)}
+                    // The hash is the one of the author's last draw: an avatar changed since is gone from the CDN
+                    onError={(e) => { e.currentTarget.src = getAvatarUrl({ id: userId, avatar: null }, 32); }}
+                    alt=""
+                    className="size-4 shrink-0 rounded-full"
+                />
                 <span className="truncate">@{userName}</span>
                 <ExternalLink size={12} aria-hidden="true" className="shrink-0 text-gray-400" />
                 <span className="sr-only">(profil Discord, nouvel onglet)</span>

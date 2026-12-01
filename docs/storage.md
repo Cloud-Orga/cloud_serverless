@@ -29,6 +29,10 @@ is found and overwritten without a search. An empty cell has no document.
 | `user_id` | string | the Discord identifier of the author |
 | `user_name` | string | the author's Discord username (the @), shown in the inspector; absent on older pixels |
 | `user_avatar` | string | the author's Discord avatar hash; absent when the author has the default avatar |
+
+`user_name` and `user_avatar` are a snapshot taken at each draw (a Discord rename shows on the author's next pixel). The
+worker drops them when they don't look like Discord values, and only writes the avatar together with a name. They are
+public like the rest of the document: Discord shows the same name and avatar to anyone.
 | `chunk` | string | the 500 × 500 block, `cx_cy` (for example `9_10`), computed from `x` and `y` |
 | `updated_at` | timestamp | **the time the message was published**, not the time of the write |
 

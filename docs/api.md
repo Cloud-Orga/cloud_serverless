@@ -122,6 +122,8 @@ x-api-key: <key>
 
 An **empty cell is not an error**: it answers `200` with `"empty": true`, `"color": 0` and `"color_name": "vide"`, and
 without `user_id`, `chunk` or `updated_at`. A pixel drawn before the last `/admin clear` also counts as empty.
+`user_name` and `user_avatar` are absent on pixels drawn before they were stored, and `user_avatar` when the author has
+the default Discord avatar.
 
 | Code | Meaning |
 | --- | --- |
