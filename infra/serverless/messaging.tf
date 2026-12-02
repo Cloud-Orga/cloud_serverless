@@ -1,10 +1,13 @@
 # messaging.tf
 
+# Active l'API Pub/Sub.
 resource "google_project_service" "pubsub" {
   service            = "pubsub.googleapis.com"
   disable_on_destroy = false
 }
 
+# Topic `pixel-events` : les pixels à écrire. Publié par les deux proxys, consommé par `draw-pixel`. Garde les
+# messages 7 jours.
 resource "google_pubsub_topic" "pixel_events" {
   name                       = "pixel-events"
   message_retention_duration = "604800s"
@@ -12,6 +15,7 @@ resource "google_pubsub_topic" "pixel_events" {
   depends_on = [google_project_service.pubsub]
 }
 
+# Topic de la file d'erreurs des pixels : il reçoit un message après 10 tentatives de livraison échouées.
 resource "google_pubsub_topic" "pixel_events_dlq" {
   name                       = "pixel-events-dlq"
   message_retention_duration = "604800s"
@@ -19,6 +23,8 @@ resource "google_pubsub_topic" "pixel_events_dlq" {
   depends_on = [google_project_service.pubsub]
 }
 
+# Souscription « de garde » sur la file d'erreurs : elle ne sert qu'à garder les messages en échec lisibles (7
+# jours), pour les inspecter ou les rejouer.
 resource "google_pubsub_subscription" "pixel_events_dlq_hold" {
   name  = "pixel-events-dlq-hold"
   topic = google_pubsub_topic.pixel_events_dlq.id
@@ -30,6 +36,8 @@ resource "google_pubsub_subscription" "pixel_events_dlq_hold" {
   }
 }
 
+# Souscription push de `draw-pixel` sur `pixel-events` : Pub/Sub appelle la fonction avec un jeton OIDC, réessaie
+# (de 5 s à 120 s) et envoie en file d'erreurs après 10 échecs. Garde aussi les messages acquittés 7 jours.
 resource "google_pubsub_subscription" "pixel_events_worker" {
   name  = "pixel-events-worker"
   topic = google_pubsub_topic.pixel_events.id
@@ -72,6 +80,8 @@ resource "google_pubsub_subscription" "pixel_events_worker" {
   ]
 }
 
+# Crée l'identité de service de Pub/Sub dans le projet : c'est elle qui publie dans les files d'erreurs et qui
+# fabrique les jetons des appels push.
 resource "google_project_service_identity" "pubsub" {
   provider = google-beta
   service  = "pubsub.googleapis.com"
@@ -79,18 +89,23 @@ resource "google_project_service_identity" "pubsub" {
   depends_on = [google_project_service.pubsub]
 }
 
+# Autorise Pub/Sub à publier dans la file d'erreurs des pixels (nécessaire à la politique de dead-letter).
 resource "google_pubsub_topic_iam_member" "dlq_publisher" {
   topic  = google_pubsub_topic.pixel_events_dlq.id
   role   = "roles/pubsub.publisher"
   member = google_project_service_identity.pubsub.member
 }
 
+# Autorise Pub/Sub à acquitter les messages de la souscription du worker (nécessaire pour les renvoyer en file
+# d'erreurs).
 resource "google_pubsub_subscription_iam_member" "worker_subscriber" {
   subscription = google_pubsub_subscription.pixel_events_worker.id
   role         = "roles/pubsub.subscriber"
   member       = google_project_service_identity.pubsub.member
 }
 
+# Topic `discord-command` : les commandes Discord lentes (/admin, /get, /snapshot), avec le nom de la commande en
+# attribut. Publié par `discord-proxy`.
 resource "google_pubsub_topic" "discord_command" {
   name                       = "discord-command"
   message_retention_duration = "604800s"
@@ -98,6 +113,7 @@ resource "google_pubsub_topic" "discord_command" {
   depends_on = [google_project_service.pubsub]
 }
 
+# Topic de la file d'erreurs des commandes Discord : il reçoit un message après 5 tentatives échouées.
 resource "google_pubsub_topic" "discord_command_dlq" {
   name                       = "discord-command-dlq"
   message_retention_duration = "604800s"
@@ -105,6 +121,8 @@ resource "google_pubsub_topic" "discord_command_dlq" {
   depends_on = [google_project_service.pubsub]
 }
 
+# Souscription de garde de la file d'erreurs des commandes : elle garde les messages lisibles à la main (une
+# commande Discord n'est jamais rejouée).
 resource "google_pubsub_subscription" "discord_command_dlq_hold" {
   name  = "discord-command-dlq-hold"
   topic = google_pubsub_topic.discord_command_dlq.id
@@ -157,12 +175,14 @@ resource "google_pubsub_subscription" "discord_command_admin" {
   ]
 }
 
+# Autorise Pub/Sub à publier dans la file d'erreurs des commandes Discord.
 resource "google_pubsub_topic_iam_member" "discord_command_dlq_publisher" {
   topic  = google_pubsub_topic.discord_command_dlq.id
   role   = "roles/pubsub.publisher"
   member = google_project_service_identity.pubsub.member
 }
 
+# Autorise Pub/Sub à acquitter les messages de la souscription `discord-command-admin`.
 resource "google_pubsub_subscription_iam_member" "discord_command_admin_subscriber" {
   subscription = google_pubsub_subscription.discord_command_admin.id
   role         = "roles/pubsub.subscriber"

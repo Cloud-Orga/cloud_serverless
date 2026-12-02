@@ -4,10 +4,13 @@
 # nginx) et servie par Cloud Run. Cette stack crée tout ce qui l'entoure ; l'image elle-même est construite, envoyée
 # et déployée par scripts/deploy_site.sh (la CI appelle le même script).
 
+# Lit le projet courant : on en tire son numéro, qui sert à calculer l'adresse du service
+# (front-<numéro>.<région>.run.app).
 data "google_project" "this" {
   project_id = var.project_id
 }
 
+# Active les API Cloud Run et Artifact Registry, dont dépend le reste de la stack.
 resource "google_project_service" "required" {
   for_each = toset([
     "run.googleapis.com",
@@ -35,6 +38,8 @@ resource "google_service_account" "front" {
   display_name = "Identité du front (Cloud Run)"
 }
 
+# Le service Cloud Run « front » : il sert l'image nginx de l'application web. Public (voir l'autorisation plus bas)
+# ; le nombre d'instances est réglé par les variables `min_instances` et `max_instances`.
 resource "google_cloud_run_v2_service" "front" {
   name     = "front"
   location = var.region

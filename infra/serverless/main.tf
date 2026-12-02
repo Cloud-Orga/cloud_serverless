@@ -6,12 +6,15 @@ locals {
   palette_json = jsonencode(jsondecode(file("${path.module}/../../config/palette.json")))
 }
 
+# Bucket où Terraform dépose le code zippé de chaque fonction ; Cloud Run construit la fonction à partir de là.
 resource "google_storage_bucket" "functions_src" {
   name                        = "${var.project_id}-functions-src"
   location                    = var.region
   uniform_bucket_level_access = true
 }
 
+# Fonction `discord-proxy` : l'entrée de Discord (POST /discord : signature Ed25519, /draw, réponses différées,
+# sonde GET). Même code que `proxy`, autre point d'entrée et autre compte de service.
 module "discord_proxy" {
   source               = "./modules/function"
   trace_sampling_ratio = var.trace_sampling_ratio
@@ -56,6 +59,8 @@ module "discord_proxy" {
   )
 }
 
+# Fonction `proxy` : l'entrée du web (POST /draw). Elle vérifie le jeton Discord, valide le pixel, le publie sur
+# `pixel-events` et répond 202.
 module "proxy" {
   source               = "./modules/function"
   trace_sampling_ratio = var.trace_sampling_ratio
@@ -138,6 +143,8 @@ resource "google_project_iam_member" "get_pixel_datastore" {
   member  = module.get_pixel.service_account_member
 }
 
+# Droit de publier sur `pixel-events` pour le compte du `proxy` : c'est la seule chose qu'il peut faire côté
+# Pub/Sub.
 resource "google_pubsub_topic_iam_member" "proxy_publisher" {
   topic  = google_pubsub_topic.pixel_events.id
   role   = "roles/pubsub.publisher"
@@ -198,7 +205,8 @@ resource "google_cloud_run_v2_service_iam_member" "gateway_invokes_get_pixel" {
   member   = google_service_account.gateway.member
 }
 
-# Api
+# L'API « pixel-api » de la gateway : le conteneur logique de ses configurations. Son service géré porte la clé
+# d'API.
 resource "google_api_gateway_api" "pixel" {
   provider = google-beta
   api_id   = "pixel-api"
@@ -206,7 +214,8 @@ resource "google_api_gateway_api" "pixel" {
   depends_on = [google_project_service.apis]
 }
 
-# Api Gateway Config
+# La configuration de l'API : le fichier OpenAPI (routes, clé d'API, fonctions cibles) envoyé à la gateway. Une
+# nouvelle configuration remplace l'ancienne (create_before_destroy).
 resource "google_api_gateway_api_config" "pixel" {
   provider             = google-beta
   api                  = google_api_gateway_api.pixel.api_id
@@ -234,7 +243,8 @@ resource "google_api_gateway_api_config" "pixel" {
   }
 }
 
-# Gateway
+# La gateway `pixel-gw` : l'adresse publique (`*.gateway.dev`) qui expose la configuration ci-dessus. C'est le point
+# d'entrée de l'API.
 resource "google_api_gateway_gateway" "pixel" {
   provider   = google-beta
   gateway_id = "pixel-gw"
