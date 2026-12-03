@@ -212,8 +212,8 @@ Six Terraform stacks, one folder each under `infra/`. Each environment has its o
 | Stack | Holds |
 | --- | --- |
 | `access` | Workload Identity pool and OIDC provider for GitHub, the `github-deployer` service account and its roles. Applied **by hand** (it holds the deployer's own rights). |
-| `foundation` | VPC, subnet, router and NAT, a zonal private GKE cluster with a system node pool and an autoscaled runner node pool. |
-| `runners` | The GitHub Actions Runner Controller and the runner scale set (Helm) that run the pipelines on the cluster. |
+| `foundation` | VPC, subnet, router and NAT, a zonal private GKE cluster with a system node pool and an autoscaled runner node pool, and the Artifact Registry repository of the runner images. |
+| `runners` | The GitHub Actions Runner Controller and two runner scale sets (Helm) on the runner pool: `arc-runners-<env>` (official image: plans, front tests) and `arc-runners-<env>-go` (our image with `gcc`: Go tests). |
 | `serverless` | API Gateway, the functions, Pub/Sub, Firestore and its rules, the snapshot bucket, Secret Manager, Cloud Scheduler, and the per-function service accounts. |
 | `frontend` | Artifact Registry, the front's service account, and the public Cloud Run service `front`. |
 | `observability` | Log-based metrics, the dashboard, the alert policies, and the e-mail notification channel. |
@@ -350,6 +350,7 @@ set at build time.
 | [`scripts/register_discord_commands.sh`](../scripts/register_discord_commands.sh) | Registers the slash commands in Discord (the bot token is typed in, never stored) |
 | [`scripts/new_env.sh`](../scripts/new_env.sh), [`bootstrap_env.sh`](../scripts/bootstrap_env.sh) | Create a new environment and prepare its state bucket and access |
 | [`scripts/deploy_site.sh`](../scripts/deploy_site.sh) | Builds and deploys the front image |
+| [`scripts/build_runner_image.sh`](../scripts/build_runner_image.sh) | Builds, checks and pushes the Go runner image when its Dockerfile changed |
 | [`scripts/load_test.py`](../scripts/load_test.py) | Load tests (queue and HTTP paths), with a clean-up mode |
 | [`scripts/scale_test.py`](../scripts/scale_test.py), [`smoke_test.py`](../scripts/smoke_test.py) | Scalability test by steps with a verdict, and a read-only health check of an environment |
 | [`scripts/replay_dlq.py`](../scripts/replay_dlq.py) | Replays messages from a dead-letter queue |
