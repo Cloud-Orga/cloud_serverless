@@ -1,5 +1,7 @@
 # main.tf
 
+# GitHub Actions identity pool: the entry point for OIDC tokens issued by GitHub. This lets CI authenticate to GCP
+# without storing any keys.
 resource "google_iam_workload_identity_pool" "github" {
   workload_identity_pool_id = "github"
   display_name              = "GitHub Actions"
@@ -7,6 +9,8 @@ resource "google_iam_workload_identity_pool" "github" {
   depends_on = [google_project_service.bootstrap]
 }
 
+# OIDC provider for the pool: it trusts GitHub Actions tokens, but only those from the `github_repo` repository
+# (condition on assertion.repository). Tokens from other repositories are rejected.
 resource "google_iam_workload_identity_pool_provider" "github" {
   workload_identity_pool_id          = google_iam_workload_identity_pool.github.workload_identity_pool_id
   workload_identity_pool_provider_id = "github-oidc"
@@ -16,13 +20,15 @@ resource "google_iam_workload_identity_pool_provider" "github" {
   }
 
   attribute_mapping = {
-    "google.subject"       = "assertion.sub"
-    "attribute.repository" = "assertion.repository"
+    "google.subject"        = "assertion.sub"
+    "attribute.repository"  = "assertion.repository"
+    "attribute.environment" = "assertion.environment"
   }
 
-  attribute_condition = "assertion.repository == \"${var.github_repo}\""
+  attribute_condition = "assertion.repository == \"${var.github_repo}\" && assertion.environment in ${jsonencode(var.github_environments)}"
 }
 
+# Service account impersonated by CI to deploy with Terraform. Its roles are granted below; no key is created for it.
 resource "google_service_account" "github_deployer" {
   account_id   = "github-deployer"
   display_name = "Déploiement depuis GitHub Actions"
@@ -30,20 +36,23 @@ resource "google_service_account" "github_deployer" {
   depends_on = [google_project_service.bootstrap]
 }
 
+# Allows GitHub repository tokens (received by the pool) to impersonate the github-deployer account: this links the
+# GitHub identity to the service account.
 resource "google_service_account_iam_member" "github_deployer_wif" {
+  for_each           = toset(var.github_environments)
   service_account_id = google_service_account.github_deployer.name
   role               = "roles/iam.workloadIdentityUser"
-  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/${var.github_repo}"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.environment/${each.value}"
 }
 
-# Accès au state : sur le bucket uniquement
+# State access: limited to the bucket.
 resource "google_storage_bucket_iam_member" "github_deployer_state" {
   bucket = var.state_bucket
   role   = "roles/storage.objectAdmin"
   member = google_service_account.github_deployer.member
 }
 
-# Création du réseau : sur le projet
+# Network creation: at the project level.
 resource "google_project_iam_member" "github_deployer_network" {
   project = var.project_id
   role    = "roles/compute.networkAdmin"
@@ -51,49 +60,49 @@ resource "google_project_iam_member" "github_deployer_network" {
 }
 
 
-# Lecture seule sur le projet : nécessaire au `terraform plan` (refresh des ressources)
+# Read-only project access: required by `terraform plan` to refresh resources.
 resource "google_project_iam_member" "github_deployer_viewer" {
   project = var.project_id
   role    = "roles/viewer"
   member  = google_service_account.github_deployer.member
 }
 
-# Lecture des politiques IAM (projet, comptes de service) : `plan` de la stack access
+# Read IAM policies (project and service accounts): required by `terraform plan` for the access stack.
 resource "google_project_iam_member" "github_deployer_security_reviewer" {
   project = var.project_id
   role    = "roles/iam.securityReviewer"
   member  = google_service_account.github_deployer.member
 }
 
-# Pub/Sub : la CI doit pouvoir créer topics, souscriptions et leurs droits IAM
+# Pub/Sub: CI must be able to create topics, subscriptions, and their IAM permissions.
 resource "google_project_iam_member" "github_deployer_pubsub" {
   project = var.project_id
   role    = "roles/pubsub.admin"
   member  = google_service_account.github_deployer.member
 }
 
-# GKE : la CI doit pouvoir créer le cluster et ses node pools
+# GKE: CI must be able to create the cluster and its node pools.
 resource "google_project_iam_member" "github_deployer_container" {
   project = var.project_id
   role    = "roles/container.admin"
   member  = google_service_account.github_deployer.member
 }
 
-# GKE : attacher un compte de service aux nodes du cluster
+# GKE: attach a service account to the cluster nodes.
 resource "google_project_iam_member" "github_deployer_sa_user" {
   project = var.project_id
   role    = "roles/iam.serviceAccountUser"
   member  = google_service_account.github_deployer.member
 }
 
-# Activation des APIs (container.googleapis.com, ...) depuis Terraform
+# Enable APIs (container.googleapis.com, etc.) through Terraform.
 resource "google_project_iam_member" "github_deployer_service_usage" {
   project = var.project_id
   role    = "roles/serviceusage.serviceUsageAdmin"
   member  = google_service_account.github_deployer.member
 }
 
-# Pub/Sub : mon compte, pour lire et poser les droits IAM des topics
+# Pub/Sub: grant my account access to read and manage topic IAM permissions.
 resource "google_project_iam_member" "alexis_pubsub" {
   project = var.project_id
   role    = "roles/pubsub.admin"
@@ -102,14 +111,14 @@ resource "google_project_iam_member" "alexis_pubsub" {
   depends_on = [google_project_service.bootstrap]
 }
 
-# Secret Manager : la CI doit pouvoir créer les secrets et poser leurs droits d'accès
+# Secret Manager: CI must be able to create secrets and manage their access permissions.
 resource "google_project_iam_member" "github_deployer_secretmanager" {
   project = var.project_id
   role    = "roles/secretmanager.admin"
   member  = google_service_account.github_deployer.member
 }
 
-# Secret Manager : mon compte, pour poser les droits d'accès des secrets (editor ne le permet pas)
+# Secret Manager: grant my account permission to manage secret access (the Editor role does not allow this).
 resource "google_project_iam_member" "alexis_secretmanager" {
   project = var.project_id
   role    = "roles/secretmanager.admin"
@@ -118,14 +127,14 @@ resource "google_project_iam_member" "alexis_secretmanager" {
   depends_on = [google_project_service.bootstrap]
 }
 
-# Firestore : la CI doit pouvoir créer la base (editor ne le permet pas)
+# Firestore: CI must be able to create the database (the Editor role does not allow this).
 resource "google_project_iam_member" "github_deployer_datastore" {
   project = var.project_id
   role    = "roles/datastore.owner"
   member  = google_service_account.github_deployer.member
 }
 
-# Firestore : mon compte, pour créer la base en local (editor ne le permet pas)
+# Firestore: grant my account permission to create the database locally (the Editor role does not allow this).
 resource "google_project_iam_member" "alexis_datastore" {
   project = var.project_id
   role    = "roles/datastore.owner"
@@ -134,26 +143,29 @@ resource "google_project_iam_member" "alexis_datastore" {
   depends_on = [google_project_service.bootstrap]
 }
 
-# Stack serverless déployée par la CI : un rôle par famille de ressources qu'elle crée.
-# Attention : roles/resourcemanager.projectIamAdmin permet de se donner n'importe quel autre rôle du projet.
-# C'est le prix de « la CI applique les droits IAM des fonctions » ; à resserrer si la stack n'a plus à poser d'IAM.
+# Serverless stack deployed by CI: one role for each family of resources it creates.
+# Warning: roles/resourcemanager.projectIamAdmin allows the holder to grant itself any other project role.
+# This is the tradeoff for letting CI apply IAM permissions for functions; narrow this if the stack no longer needs
+# to manage IAM.
 locals {
   github_deployer_serverless_roles = toset([
-    "roles/run.admin",                       # services Cloud Run des fonctions et leurs droits d'appel
-    "roles/cloudfunctions.admin",            # fonctions gen2
-    "roles/apigateway.admin",                # API, config et gateway
-    "roles/serviceusage.apiKeysAdmin",       # clé API
-    "roles/firebaserules.admin",             # règles Firestore
-    "roles/storage.admin",                   # bucket des sources des fonctions
-    "roles/artifactregistry.admin",          # registre de l'image du front (création et envoi)
-    "roles/cloudscheduler.admin",            # planificateur des snapshots
-    "roles/monitoring.editor",               # tableau de bord, alertes et canaux de notification (stack observability)
-    "roles/logging.configWriter",            # métriques tirées des journaux (stack observability)
-    "roles/iam.serviceAccountAdmin",         # un compte de service par fonction
-    "roles/resourcemanager.projectIamAdmin", # rôles des comptes de service
+    "roles/run.admin",                       # Cloud Run services for functions and their invocation permissions
+    "roles/cloudfunctions.admin",            # second-generation Cloud Functions
+    "roles/apigateway.admin",                # API, configuration, and gateway
+    "roles/serviceusage.apiKeysAdmin",       # API key
+    "roles/firebaserules.admin",             # Firestore security rules
+    "roles/storage.admin",                   # function source bucket
+    "roles/artifactregistry.admin",          # frontend image registry (creation and upload)
+    "roles/cloudscheduler.admin",            # snapshot scheduler
+    "roles/monitoring.editor",               # dashboards, alerts, and notification channels (observability stack)
+    "roles/logging.configWriter",            # metrics derived from logs (observability stack)
+    "roles/iam.serviceAccountAdmin",         # one service account per function
+    "roles/resourcemanager.projectIamAdmin", # service account roles
   ])
 }
 
+# Grants the deployer each role listed above (one binding per role), providing what it needs to deploy the serverless,
+# frontend, and observability stacks.
 resource "google_project_iam_member" "github_deployer_serverless" {
   for_each = local.github_deployer_serverless_roles
 

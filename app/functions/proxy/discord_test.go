@@ -14,8 +14,6 @@ import (
 	"time"
 )
 
-const testTimestamp = "1700000000"
-
 // newKey génère une paire de clés et configure la clé publique comme le ferait Secret Manager.
 func newKey(t *testing.T) ed25519.PrivateKey {
 	t.Helper()
@@ -29,9 +27,15 @@ func newKey(t *testing.T) ed25519.PrivateKey {
 
 // signedRequest signe horodatage + corps, comme Discord.
 func signedRequest(priv ed25519.PrivateKey, body string) *http.Request {
-	sig := ed25519.Sign(priv, append([]byte(testTimestamp), body...))
+	return signedRequestAt(priv, body, time.Now())
+}
+
+// signedRequestAt : comme signedRequest, avec l'horodatage choisi (pour tester la fraîcheur).
+func signedRequestAt(priv ed25519.PrivateKey, body string, at time.Time) *http.Request {
+	ts := strconv.FormatInt(at.Unix(), 10)
+	sig := ed25519.Sign(priv, append([]byte(ts), body...))
 	req := httptest.NewRequest(http.MethodPost, "/discord", strings.NewReader(body))
-	req.Header.Set("X-Signature-Timestamp", testTimestamp)
+	req.Header.Set("X-Signature-Timestamp", ts)
 	req.Header.Set("X-Signature-Ed25519", hex.EncodeToString(sig))
 	return req
 }
@@ -56,6 +60,38 @@ func TestDiscordPing(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"type":1`) {
 		t.Fatalf("code=%d body=%s", rec.Code, rec.Body.String())
 	}
+}
+
+// Une requête correctement signée mais ancienne (ou datée du futur) est refusée : elle ne peut pas être rejouée.
+func TestDiscordHorodatageHorsFenetre(t *testing.T) {
+	priv := newKey(t)
+
+	cas := []struct {
+		nom    string
+		decale time.Duration
+		code   int
+	}{
+		{"fraîche", 0, http.StatusOK},
+		{"juste dans la fenêtre", -4 * time.Minute, http.StatusOK},
+		{"trop ancienne", -10 * time.Minute, http.StatusUnauthorized},
+		{"datée du futur", 10 * time.Minute, http.StatusUnauthorized},
+	}
+	for _, c := range cas {
+		t.Run(c.nom, func(t *testing.T) {
+			rec := serve(signedRequestAt(priv, `{"type":1}`, time.Now().Add(c.decale)))
+			if rec.Code != c.code {
+				t.Errorf("code=%d, attendu %d", rec.Code, c.code)
+			}
+		})
+	}
+
+	t.Run("horodatage illisible", func(t *testing.T) {
+		req := signedRequest(priv, `{"type":1}`)
+		req.Header.Set("X-Signature-Timestamp", "pas-un-nombre")
+		if rec := serve(req); rec.Code != http.StatusUnauthorized {
+			t.Errorf("code=%d, attendu 401", rec.Code)
+		}
+	})
 }
 
 func TestDiscordSignatureRefusee(t *testing.T) {

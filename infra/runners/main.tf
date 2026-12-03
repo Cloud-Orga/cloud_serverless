@@ -19,12 +19,15 @@ data "google_secret_manager_secret_version" "github_app_key" {
   secret = var.github_app_private_key_secret
 }
 
+# The Kubernetes namespace where the ephemeral runner pods run, separate from the controller's namespace.
 resource "kubernetes_namespace" "runners" {
   metadata {
     name = "arc-runners"
   }
 }
 
+# The GitHub App credentials as a Kubernetes secret, with the key names the runner chart expects. Its value comes
+# from Secret Manager, so it also sits in this stack's Terraform state.
 resource "kubernetes_secret" "github_app" {
   metadata {
     name      = "github-app"

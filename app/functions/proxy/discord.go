@@ -71,7 +71,15 @@ func (it interaction) userID() string {
 	return ""
 }
 
+// signatureMaxAge : écart maximal accepté entre l'horodatage signé par Discord et l'heure de la fonction. Une requête
+// valide capturée ne peut plus être rejouée au-delà (Discord recommande ce contrôle de fraîcheur).
+const signatureMaxAge = 5 * time.Minute
+
 func verifySignature(r *http.Request, body []byte) bool {
+	return verifySignatureAt(r, body, time.Now())
+}
+
+func verifySignatureAt(r *http.Request, body []byte, now time.Time) bool {
 	// 1. clé publique : variable d'environnement DISCORD_PUBLIC_KEY, en hexadécimal
 	pub, err := hex.DecodeString(os.Getenv("DISCORD_PUBLIC_KEY"))
 	if err != nil || len(pub) != ed25519.PublicKeySize {
@@ -87,6 +95,16 @@ func verifySignature(r *http.Request, body []byte) bool {
 	// 3. horodatage : en-tête X-Signature-Timestamp
 	ts := r.Header.Get("X-Signature-Timestamp")
 	if ts == "" {
+		return false
+	}
+
+	// 3 bis. fraîcheur : l'horodatage est en secondes Unix, il doit être proche de l'heure actuelle (dans les deux sens)
+	sent, err := strconv.ParseInt(ts, 10, 64)
+	if err != nil {
+		return false
+	}
+	age := now.Sub(time.Unix(sent, 0))
+	if age > signatureMaxAge || age < -signatureMaxAge {
 		return false
 	}
 

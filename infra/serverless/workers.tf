@@ -32,6 +32,10 @@ module "draw_pixel" {
   # (le site déclare perdu un pixel qui n'apparaît pas en 20 s)
   min_instances = 1
 
+  # Plafond de montée en charge : mesuré à 33 instances pour 2 800 pixels/s ; 50 laisse de la marge sans laisser
+  # un pic ou un abus faire exploser le coût ni la charge sur Firestore.
+  max_instances = 50
+
   wait_for   = values(google_project_service.apis)
   depends_on = [google_firestore_database.main]
 }
@@ -94,6 +98,7 @@ resource "google_project_iam_member" "admin_cmd_datastore" {
   member  = module.admin_cmd.service_account_member
 }
 
+# Autorise le compte des appels push de Pub/Sub à invoquer `admin-cmd` : c'est son seul appelant.
 resource "google_cloud_run_v2_service_iam_member" "push_invokes_admin_cmd" {
   project  = var.project_id
   location = var.region

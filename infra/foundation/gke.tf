@@ -1,10 +1,13 @@
 # gke.tf
 
+# Enables the Kubernetes Engine API; the cluster cannot be created without it.
 resource "google_project_service" "container" {
   service            = "container.googleapis.com"
   disable_on_destroy = false
 }
 
+# The GKE cluster that runs the CI runners: zonal (covered by the free tier), private nodes, Workload Identity, node
+# pools managed separately below.
 resource "google_container_cluster" "main" {
   name     = var.cluster_name
   location = var.zone # a zone (not a region): zonal cluster, covered by the GKE free tier

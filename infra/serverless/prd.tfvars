@@ -10,3 +10,6 @@ discord_public_key = "04d7fccf748aa62cc9207881b043b6d64bfc42c99171efcab034c68cfa
 
 # Rôles Discord autorisés à lancer /admin
 admin_role_ids = ["1576653221634642191"]
+
+# Sur prd on garde 1 trace sur 10 : le volume est celui des vrais utilisateurs (dev les garde toutes)
+trace_sampling_ratio = 0.1
