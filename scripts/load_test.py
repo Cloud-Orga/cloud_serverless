@@ -52,9 +52,20 @@ def api(url, project, tok, body=None, method=None):
     headers = {"Authorization": "Bearer " + tok, "x-goog-user-project": project, "Content-Type": "application/json"}
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, headers=headers, method=method or ("POST" if body is not None else "GET"))
-    with urllib.request.urlopen(req, timeout=60) as r:
-        raw = r.read()
-        return json.loads(raw) if raw else {}
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                raw = r.read()
+                return json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as e:
+            if e.code < 500 and e.code != 429:
+                raise                       # une vraie erreur (droits, requête fausse) : inutile de réessayer
+            err = e
+        except (urllib.error.URLError, OSError) as e:
+            err = e                          # coupure réseau passagère (poignée de main TLS, délai dépassé...)
+        if attempt == 3:
+            raise err
+        time.sleep(2 ** attempt)
 
 
 def now():

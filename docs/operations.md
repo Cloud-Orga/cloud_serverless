@@ -16,6 +16,8 @@ only through a release (see [deployment.md](deployment.md)).
 
 Use it before a demonstration, and after a deployment. Everything is read-only.
 
+`scripts/smoke_test.py --env <env>` runs most of these checks for you in about a minute (it writes nothing, so it is safe on `prd`).
+
 | Check | Command | Healthy |
 | --- | --- | --- |
 | Every service is ready | `gcloud run services list --region europe-west1 --project <project>` | 8 services, all `True` (`admin-cmd`, `create-snapshot`, `discord-proxy`, `draw-pixel`, `front`, `get-pixel`, `proxy`, `render-grid`) |
@@ -23,7 +25,7 @@ Use it before a demonstration, and after a deployment. Everything is read-only.
 | The API key is required | `curl -s -o /dev/null -w "%{http_code}\n" "$GW/pixel?x=1&y=1"` | `401` |
 | The front answers | `curl -s -o /dev/null -w "%{http_code}\n" https://<front>/` | `200` |
 | The two Scheduler jobs run | `gcloud scheduler jobs list --location europe-west1 --project <project>` | `snapshot-every-5-minutes` and `gateway-warmer` enabled |
-| The snapshot is recent | `gcloud storage cat gs://<project>-snapshots/meta/last_snapshot.json` | `generated_at` less than about 10 minutes old |
+| The snapshot job runs | `gcloud scheduler jobs describe snapshot-every-5-minutes --location europe-west1 --project <project> --format="value(lastAttemptTime,status.code)"` | last attempt less than 10 minutes ago, no status code. (`generated_at` in `last_snapshot.json` only moves when a pixel changed: an idle environment legitimately has an old one.) |
 | Nothing is stuck in a dead-letter queue | the dashboard, or section 3.2 | the three `*-dlq-hold` subscriptions are empty |
 | No alert is open | Cloud Monitoring, Alerting | none |
 | No drift between the code and the cloud | `cd infra/serverless && terraform plan -var-file=<env>.tfvars -lock=false` | `No changes` (the warm-up job may show a harmless `retry_count`) |
@@ -111,7 +113,7 @@ pool grows up to a ceiling (a cost guard): if jobs pile up, they wait for a node
 keeps showing the last successful snapshot.
 
 1. Read the error in the logs of `create-snapshot`.
-2. Check how old the images are: `gcloud storage cat gs://<project>-snapshots/meta/last_snapshot.json` (`generated_at`).
+2. Check how old the images are: `gcloud storage cat gs://<project>-snapshots/meta/last_snapshot.json` (`generated_at`). It only moves when a pixel changed since the previous pass, so an old date is normal if nobody has drawn.
 3. Run a pass by hand. The Scheduler publishes an empty message; a **full rebuild** from Firestore (after damaged images or
    a change of palette) is asked with:
    ```bash

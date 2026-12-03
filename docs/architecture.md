@@ -155,6 +155,8 @@ pixel when Firestore notifies its listener.
 `/draw` takes the same path from `discord-proxy` to `pixel-events` (the same message as the web). The proxy answers
 Discord in the same HTTP response ("Pixel sent at (x, y)"), so no webhook call is needed.
 
+![A /draw from Discord](request-flow.png)
+
 ### 3.3 `/get` and `/snapshot`
 
 ```mermaid
@@ -349,6 +351,7 @@ set at build time.
 | [`scripts/new_env.sh`](../scripts/new_env.sh), [`bootstrap_env.sh`](../scripts/bootstrap_env.sh) | Create a new environment and prepare its state bucket and access |
 | [`scripts/deploy_site.sh`](../scripts/deploy_site.sh) | Builds and deploys the front image |
 | [`scripts/load_test.py`](../scripts/load_test.py) | Load tests (queue and HTTP paths), with a clean-up mode |
+| [`scripts/scale_test.py`](../scripts/scale_test.py), [`smoke_test.py`](../scripts/smoke_test.py) | Scalability test by steps with a verdict, and a read-only health check of an environment |
 | [`scripts/replay_dlq.py`](../scripts/replay_dlq.py) | Replays messages from a dead-letter queue |
 | [`.github/workflows/`](../.github/workflows) | `terraform-pr` (plans), `terraform-deploy` (release to `prd`), `terraform-deploy-dev`, `terraform-destroy`, `deploy-site`, `tests` (Go and front), `load-runners` |
 
