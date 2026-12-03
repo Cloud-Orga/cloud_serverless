@@ -42,13 +42,19 @@ variable "github_app_private_key_secret" {
 
 variable "runner_scale_set_name" {
   type        = string
-  description = "Name of the runner scale set, used as the runs-on label in workflows"
+  description = "Name of the default runner scale set, used as the runs-on label; the Go runners get the same name plus -go"
 }
 
 variable "max_runners" {
   type        = number
-  description = "Maximum number of runners at once (2 per runner node, 3 nodes max)"
+  description = "Maximum number of default runners at once (2 per runner node, 3 nodes max)"
   default     = 6
+}
+
+variable "max_runners_go" {
+  type        = number
+  description = "Maximum number of Go test runners at once (1 per runner node, 3 nodes max)"
+  default     = 3
 }
 
 variable "arc_chart_version" {

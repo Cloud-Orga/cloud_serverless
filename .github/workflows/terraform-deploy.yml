@@ -57,6 +57,15 @@ jobs:
 
       - uses: hashicorp/setup-terraform@v3
 
+      # runners stack only: the Go runners' scale set must never point at an image that is not in the registry
+      - uses: google-github-actions/setup-gcloud@v2
+        if: matrix.stack == 'runners'
+
+      - name: Build the Go runner image (if its Dockerfile changed)
+        if: matrix.stack == 'runners'
+        working-directory: .
+        run: ./scripts/build_runner_image.sh prd
+
       - name: Init
         run: terraform init -input=false -backend-config=backends/prd.hcl
 

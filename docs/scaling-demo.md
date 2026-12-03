@@ -8,10 +8,15 @@ more jobs → more runner pods → more runner nodes, then back to zero when idl
 | Piece | Where | Role |
 | --- | --- | --- |
 | Runner pool | `infra/foundation/gke.tf` | Autoscales from **0 to 3** `e2-standard-2` spot nodes; tainted so only runners land there |
-| ARC scale set | `infra/runners/main.tf` | One ephemeral runner pod per job, **0 to 6** pods; each pod requests 700m CPU and 2 GiB, so **2 pods fit per node** |
+| ARC scale set `arc-runners-<env>` | `infra/runners/main.tf` | One ephemeral runner pod per job, **0 to 6** pods; each pod requests 700m CPU and 2 GiB, so **2 pods fit per node** |
+| ARC scale set `arc-runners-<env>-go` | `infra/runners/main.tf` | The Go tests' runners: **0 to 3** pods of 1.4 CPU, so **1 pod per node** |
 | Cluster autoscaler | GKE (`OPTIMIZE_UTILIZATION`) | Adds a node when runner pods are pending, removes idle nodes quickly |
 
 So 6 parallel jobs → 6 runner pods → 3 runner nodes. When the jobs end, the pods are deleted and the nodes are removed.
+The two scale sets share the 3 nodes: when the pool is full, new pods wait for room.
+
+A pull request that touches `app/` shows it too: its six Go test jobs ask for six Go runners, so three nodes come up and three jobs
+wait for a free runner.
 
 ## Run it
 

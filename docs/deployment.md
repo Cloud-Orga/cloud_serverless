@@ -30,8 +30,8 @@ One folder per stack under `infra/`, one state per stack and environment. They a
 | # | Stack | Holds | Applied by |
 | --- | --- | --- | --- |
 | 0 | `access` | GitHub OIDC pool and provider, the `github-deployer` service account and its roles | **by hand** (it holds the deployer's own rights) |
-| 1 | `foundation` | VPC, subnet, router and NAT, the GKE cluster and its node pools | the pipelines |
-| 2 | `runners` | the GitHub Actions Runner Controller and the runner scale set (Helm) | the pipelines |
+| 1 | `foundation` | VPC, subnet, router and NAT, the GKE cluster and its node pools, the registry of the runner images | the pipelines |
+| 2 | `runners` | the GitHub Actions Runner Controller and the two runner scale sets (Helm); its job first builds the Go runner image if its Dockerfile changed (`scripts/build_runner_image.sh`) | the pipelines |
 | 3 | `serverless` | gateway, functions, Pub/Sub, Firestore, bucket, secret, Scheduler jobs | the pipelines |
 | 4 | `frontend` | Artifact Registry, the front's service account, the Cloud Run service `front` | the pipelines |
 | 5 | `observability` | log metrics, dashboard, alert policies, e-mail channel | the pipelines |
@@ -57,10 +57,18 @@ variables `WIF_PROVIDER` and `DEPLOYER_SA`.
 | **Terraform Destroy** (`terraform-destroy.yml`) | by hand | Destroys `frontend`, `serverless`, `runners`, `foundation` of one environment. The name of the environment must be typed twice to confirm. It does not touch `access` or `observability`. |
 | **Load runners** (`load-runners.yml`) | by hand | Starts parallel jobs to show the runners scaling (see [scaling-demo.md](scaling-demo.md)). |
 
-The repository variables `RUNNER_DEV` and `RUNNER_PRD` point the **plan** jobs at the self-hosted runners (pods in the GKE
-cluster, one per job, none when idle) instead of GitHub's. They are set today. The **apply** jobs always run on GitHub's
-runners (`ubuntu-latest`): the `foundation` and `runners` stacks create the cluster that hosts the runners, so they cannot
-run inside it.
+Repository variables point jobs at the self-hosted runners (pods in the GKE cluster, one per job, none when idle) instead
+of GitHub's; empty, a job falls back to `ubuntu-latest`. A release pull request into `main` uses the `prd` value, any
+other the `dev` one.
+
+| Variables | Scale set | Jobs |
+| --- | --- | --- |
+| `RUNNER_DEV`, `RUNNER_PRD` | `arc-runners-<env>` (official image) | the Terraform plans, the front tests |
+| `RUNNER_GO_DEV`, `RUNNER_GO_PRD` | `arc-runners-<env>-go` (our image, with `gcc` for `-race`) | the Go tests |
+
+The **apply** jobs always run on GitHub's runners (`ubuntu-latest`): the `foundation` and `runners` stacks create the
+cluster that hosts the runners, so they cannot run inside it, and an apply cut by a Spot preemption would leave a stuck
+state lock (see [decision 20](decisions.md#20-plans-and-tests-on-our-runners-applies-on-githubs-two-kinds-of-runners)).
 
 The deployer account can be used only by a job bound to one of the GitHub environments listed in
 `github_environments` of [`infra/access/<env>.tfvars`](../infra/access) (`dev` for the `dev` project, `prd` and `prd-plan`
@@ -181,7 +189,7 @@ alert policies are listed. The addresses of each environment are in the [README]
 | The pipelines | [`terraform-pr.yml`](../.github/workflows/terraform-pr.yml), [`terraform-deploy.yml`](../.github/workflows/terraform-deploy.yml), [`terraform-deploy-dev.yml`](../.github/workflows/terraform-deploy-dev.yml), [`terraform-destroy.yml`](../.github/workflows/terraform-destroy.yml), [`deploy-site.yml`](../.github/workflows/deploy-site.yml), [`tests.yml`](../.github/workflows/tests.yml), [`load-runners.yml`](../.github/workflows/load-runners.yml) |
 | OIDC and the deployer's rights | [`infra/access/main.tf`](../infra/access/main.tf) |
 | Network and cluster | [`infra/foundation/`](../infra/foundation) |
-| Self-hosted runners | [`infra/runners/main.tf`](../infra/runners/main.tf) |
+| Self-hosted runners | [`infra/runners/main.tf`](../infra/runners/main.tf), [`infra/runners/image/Dockerfile`](../infra/runners/image/Dockerfile), [`scripts/build_runner_image.sh`](../scripts/build_runner_image.sh) |
 | The application's infrastructure | [`infra/serverless/`](../infra/serverless) (see [architecture, section 6.4](architecture.md#64-infrastructure-infra)) |
 | The front's service and registry | [`infra/frontend/main.tf`](../infra/frontend/main.tf) |
 | Monitoring as code | [`infra/observability/`](../infra/observability) |
