@@ -175,12 +175,15 @@ def main():
     start = lt.now()
     results = []
     try:
-        if "write" in scenarios:
-            run_write(args, results)
-        if "read" in scenarios:
-            run_read(args, results)
-        if "mixed" in scenarios:
-            run_mixed(args, results)
+        for name, run in (("write", run_write), ("read", run_read), ("mixed", run_mixed)):
+            if name not in scenarios:
+                continue
+            try:
+                run(args, results)
+            except Exception as e:  # une panne réseau du poste ou de l'API ne doit pas effacer les mesures déjà faites
+                print(f"\nERREUR dans le scénario {name} : {type(e).__name__}: {e}")
+                results.append({"scenario": name, "palier": "interrompu", "debit": "-", "detail": f"{type(e).__name__}: {e}"[:70],
+                                "problems": ["le scénario s'est interrompu"]})
     finally:
         # quoi qu'il arrive (Ctrl-C, erreur réseau...), on ne laisse pas des milliers de pixels de test
         # (le scénario « read » n'écrit rien : rien à nettoyer)
