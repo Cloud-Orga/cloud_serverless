@@ -36,6 +36,7 @@ Start with [docs/README.md](docs/README.md), which says which document answers w
 | [Security](docs/security.md) | who can do what, secrets, accepted risks |
 | [Observability](docs/observability.md) | logs, traces, metrics, alerts, load-test results |
 | [Operations](docs/operations.md) | health check and what to do when something breaks |
+| [Commands](docs/commands.md) | the main commands: information, tests, Git, deployment, Discord, operations |
 | [Design decisions](docs/decisions.md) | why it is built this way |
 | [Development conventions](docs/dev-conventions.md) | branches, commits, pull requests, releases |
 

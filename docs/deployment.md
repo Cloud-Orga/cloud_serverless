@@ -56,10 +56,15 @@ variables `WIF_PROVIDER` and `DEPLOYER_SA`.
 | **Deploy site** (`deploy-site.yml`) | called by the two deploy workflows | Runs `scripts/deploy_site.sh <env>`: the same script that can be run by hand. |
 | **Terraform Destroy** (`terraform-destroy.yml`) | by hand | Destroys `frontend`, `serverless`, `runners`, `foundation` of one environment. The name of the environment must be typed twice to confirm. It does not touch `access` or `observability`. |
 | **Load runners** (`load-runners.yml`) | by hand | Starts parallel jobs to show the runners scaling (see [scaling-demo.md](scaling-demo.md)). |
-| **OIDC test** (`oidc-test.yml`) | by hand, or a push to a `feature/**` branch that changes this file | Checks that GitHub can authenticate to Google Cloud without a key. |
 
-The repository variables `RUNNER_DEV` and `RUNNER_PRD` can point the plan jobs at the self-hosted runners instead of
-GitHub's.
+The repository variables `RUNNER_DEV` and `RUNNER_PRD` point the **plan** jobs at the self-hosted runners (pods in the GKE
+cluster, one per job, none when idle) instead of GitHub's. They are set today. The **apply** jobs always run on GitHub's
+runners (`ubuntu-latest`): the `foundation` and `runners` stacks create the cluster that hosts the runners, so they cannot
+run inside it.
+
+The deployer account can be used only by a job bound to one of the GitHub environments listed in
+`github_environments` of [`infra/access/<env>.tfvars`](../infra/access) (`dev` for the `dev` project, `prd` and `prd-plan`
+for `prd`): a workflow without an environment, or a token from another repository, is refused.
 
 **GitHub environments**
 
@@ -173,7 +178,7 @@ alert policies are listed. The addresses of each environment are in the [README]
 
 | Topic | Files |
 | --- | --- |
-| The pipelines | [`terraform-pr.yml`](../.github/workflows/terraform-pr.yml), [`terraform-deploy.yml`](../.github/workflows/terraform-deploy.yml), [`terraform-deploy-dev.yml`](../.github/workflows/terraform-deploy-dev.yml), [`terraform-destroy.yml`](../.github/workflows/terraform-destroy.yml), [`deploy-site.yml`](../.github/workflows/deploy-site.yml), [`tests.yml`](../.github/workflows/tests.yml), [`load-runners.yml`](../.github/workflows/load-runners.yml), [`oidc-test.yml`](../.github/workflows/oidc-test.yml) |
+| The pipelines | [`terraform-pr.yml`](../.github/workflows/terraform-pr.yml), [`terraform-deploy.yml`](../.github/workflows/terraform-deploy.yml), [`terraform-deploy-dev.yml`](../.github/workflows/terraform-deploy-dev.yml), [`terraform-destroy.yml`](../.github/workflows/terraform-destroy.yml), [`deploy-site.yml`](../.github/workflows/deploy-site.yml), [`tests.yml`](../.github/workflows/tests.yml), [`load-runners.yml`](../.github/workflows/load-runners.yml) |
 | OIDC and the deployer's rights | [`infra/access/main.tf`](../infra/access/main.tf) |
 | Network and cluster | [`infra/foundation/`](../infra/foundation) |
 | Self-hosted runners | [`infra/runners/main.tf`](../infra/runners/main.tf) |
