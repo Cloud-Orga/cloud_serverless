@@ -24,3 +24,8 @@ variable "admin_member" {
   type        = string
   description = "Admin email"
 }
+
+variable "github_environments" {
+  type        = list(string)
+  description = "GitHub environments allowed to impersonate the deployer"
+}

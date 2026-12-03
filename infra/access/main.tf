@@ -20,11 +20,12 @@ resource "google_iam_workload_identity_pool_provider" "github" {
   }
 
   attribute_mapping = {
-    "google.subject"       = "assertion.sub"
-    "attribute.repository" = "assertion.repository"
+    "google.subject"        = "assertion.sub"
+    "attribute.repository"  = "assertion.repository"
+    "attribute.environment" = "assertion.environment"
   }
 
-  attribute_condition = "assertion.repository == \"${var.github_repo}\""
+  attribute_condition = "assertion.repository == \"${var.github_repo}\" && assertion.environment in ${jsonencode(var.github_environments)}"
 }
 
 # Service account impersonated by CI to deploy with Terraform. Its roles are granted below; no key is created for it.
@@ -38,9 +39,10 @@ resource "google_service_account" "github_deployer" {
 # Allows GitHub repository tokens (received by the pool) to impersonate the github-deployer account: this links the
 # GitHub identity to the service account.
 resource "google_service_account_iam_member" "github_deployer_wif" {
+  for_each           = toset(var.github_environments)
   service_account_id = google_service_account.github_deployer.name
   role               = "roles/iam.workloadIdentityUser"
-  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.repository/${var.github_repo}"
+  member             = "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github.name}/attribute.environment/${each.value}"
 }
 
 # State access: limited to the bucket.
