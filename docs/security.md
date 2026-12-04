@@ -96,9 +96,10 @@ The `github-deployer` account is what the pipelines act as. Its roles are listed
   Owner, Editor or an administrator role. A function that needs another project-level role means adding it to
   `deployer_grantable_roles` in `infra/access/main.tf` and applying `access` by hand first.
 - **The functions are built by `function-builder`** (`roles/cloudbuild.builds.builder` only), not by the default Compute
-  service account. The default Compute and App Engine accounts still hold Editor until they are removed (issue #144,
-  step 2); until then the deployer, which can act as any service account of the project (service account user), could
-  still borrow those rights.
+  service account, and the default Compute and App Engine accounts no longer hold Editor (removed by `access`,
+  `build.tf`). Nothing runs as them: every function, the front, the gateway and the GKE nodes have their own identity.
+  The deployer can still act as any service account of the project (service account user), but none of them has more
+  rights than it.
 - The stack `access`, which holds these rights, is **applied by hand**, never by the pipeline.
 - The team's administrator account also holds Pub/Sub administrator, Secret Manager administrator and Datastore owner
   (for tests and debugging).
