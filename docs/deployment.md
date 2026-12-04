@@ -57,6 +57,7 @@ variables `WIF_PROVIDER` and `DEPLOYER_SA`.
 | **Smoke test** (`smoke-test.yml`) | called at the end of the two deploy workflows (dev: only when all stacks were deployed), or by hand | Runs `scripts/smoke_test.py --env <env>`: about 15 read-only checks of the environment, end to end. A failed first pass is retried once after 2 minutes. Reaches `prd` through the `prd-plan` environment (read-only, no approval). |
 | **Terraform Destroy** (`terraform-destroy.yml`) | by hand | Destroys `frontend`, `serverless`, `runners`, `foundation` of one environment. The name of the environment must be typed twice to confirm. It does not touch `access` or `observability`. |
 | **Load runners** (`load-runners.yml`) | by hand | Starts parallel jobs to show the runners scaling (see [scaling-demo.md](scaling-demo.md)). |
+| **Runners cluster** (`runners-cluster.yml`) | by hand | Suspends (system pool at 0 nodes) or resumes the runners cluster of one environment, or shows its state. Queued jobs start after the resume (see [operations.md](operations.md#313-suspend-or-resume-the-runners-cluster)). |
 
 Repository variables point jobs at the self-hosted runners (pods in the GKE cluster, one per job, none when idle) instead
 of GitHub's; empty, a job falls back to `ubuntu-latest`. A release pull request into `main` uses the `prd` value, any
@@ -196,7 +197,7 @@ alert policies are listed. The addresses of each environment are in the [README]
 
 | Topic | Files |
 | --- | --- |
-| The pipelines | [`terraform-pr.yml`](../.github/workflows/terraform-pr.yml), [`terraform-deploy.yml`](../.github/workflows/terraform-deploy.yml), [`terraform-deploy-dev.yml`](../.github/workflows/terraform-deploy-dev.yml), [`terraform-destroy.yml`](../.github/workflows/terraform-destroy.yml), [`deploy-site.yml`](../.github/workflows/deploy-site.yml), [`tests.yml`](../.github/workflows/tests.yml), [`load-runners.yml`](../.github/workflows/load-runners.yml) |
+| The pipelines | [`terraform-pr.yml`](../.github/workflows/terraform-pr.yml), [`terraform-deploy.yml`](../.github/workflows/terraform-deploy.yml), [`terraform-deploy-dev.yml`](../.github/workflows/terraform-deploy-dev.yml), [`terraform-destroy.yml`](../.github/workflows/terraform-destroy.yml), [`deploy-site.yml`](../.github/workflows/deploy-site.yml), [`tests.yml`](../.github/workflows/tests.yml), [`load-runners.yml`](../.github/workflows/load-runners.yml), [`runners-cluster.yml`](../.github/workflows/runners-cluster.yml) |
 | OIDC and the deployer's rights | [`infra/access/main.tf`](../infra/access/main.tf) |
 | Network and cluster | [`infra/foundation/`](../infra/foundation) |
 | Self-hosted runners | [`infra/runners/main.tf`](../infra/runners/main.tf), [`infra/runners/image/Dockerfile`](../infra/runners/image/Dockerfile), [`scripts/build_runner_image.sh`](../scripts/build_runner_image.sh) |

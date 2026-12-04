@@ -197,7 +197,7 @@ resource "google_project_iam_member" "create_snapshot_datastore" {
 # Écriture dans le bucket des snapshots, et nulle part ailleurs
 resource "google_storage_bucket_iam_member" "create_snapshot_bucket" {
   bucket = google_storage_bucket.snapshots.name
-  role   = "roles/storage.objectAdmin"
+  role   = "roles/storage.objectUser"
   member = module.create_snapshot.service_account_member
 }
 
@@ -244,7 +244,7 @@ module "render_grid" {
 # Lecture des blocs, et écriture des images, dans le bucket des snapshots et nulle part ailleurs
 resource "google_storage_bucket_iam_member" "render_grid_bucket" {
   bucket = google_storage_bucket.snapshots.name
-  role   = "roles/storage.objectAdmin"
+  role   = "roles/storage.objectUser"
   member = module.render_grid.service_account_member
 }
 

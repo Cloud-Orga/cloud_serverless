@@ -83,15 +83,22 @@ The `github-deployer` account is what the pipelines act as. Its roles are listed
 | --- | --- |
 | Terraform state | object administrator on the state bucket |
 | Network, cluster | network administrator, Kubernetes Engine administrator, service account user |
-| The application | administrator of Cloud Run, Cloud Functions, API Gateway, API keys, Firebase rules, Storage, Artifact Registry, Cloud Scheduler, Pub/Sub and Secret Manager; Datastore owner; service usage administrator; service account administrator; project IAM administrator |
+| The application | administrator of Cloud Run, Cloud Functions, API Gateway, API keys, Firebase rules, Storage, Artifact Registry, Cloud Scheduler, Pub/Sub and Secret Manager; Datastore owner; service usage administrator; service account administrator; project IAM administrator **limited to the functions' runtime roles** |
 | Observability | monitoring editor, logging configuration writer |
 | Read | viewer, security reviewer |
 
 - Only this repository can use it: the Workload Identity provider has the condition
   `assertion.repository == "<organisation>/<repository>"`, so a token from any other repository is refused.
-- **`roles/resourcemanager.projectIamAdmin` is broad**: it lets the deployer grant roles inside the project, including to
-  itself. It is needed because Terraform creates the service accounts' bindings. The protections around it are the
-  review, the signed tag and the approval before anything reaches `prd` (section 5).
+- **`roles/resourcemanager.projectIamAdmin` is conditional**: Terraform creates the project-level bindings of the
+  functions' identities, so the deployer may edit the project IAM policy, but an IAM condition
+  (`modifiedGrantsByRole.hasOnly`) limits it to their runtime roles: `datastore.user`, `datastore.viewer`,
+  `logging.logWriter`, `telemetry.writer`, `serviceusage.serviceUsageConsumer`. It can no longer grant itself (or anyone)
+  Owner, Editor or an administrator role. A function that needs another project-level role means adding it to
+  `deployer_grantable_roles` in `infra/access/main.tf` and applying `access` by hand first.
+- **The functions are built by `function-builder`** (`roles/cloudbuild.builds.builder` only), not by the default Compute
+  service account. The default Compute and App Engine accounts still hold Editor until they are removed (issue #144,
+  step 2); until then the deployer, which can act as any service account of the project (service account user), could
+  still borrow those rights.
 - The stack `access`, which holds these rights, is **applied by hand**, never by the pipeline.
 - The team's administrator account also holds Pub/Sub administrator, Secret Manager administrator and Datastore owner
   (for tests and debugging).
@@ -149,13 +156,14 @@ These are not hidden: they are decisions or open points.
 - **Anybody can read the pixels** (and the Discord identifier of their authors), by design: the canvas is public.
 - **A replay inside the 5-minute window is still accepted.** The signature check refuses a timestamp more than 5 minutes
   from the function's clock, which is the usual compromise; a captured request can be sent again within that window.
-- **The deployer holds `projectIamAdmin`** (section 3.4), protected by the review and approval flow rather than by a
-  narrower role.
+- **The deployer can still grant the functions' runtime roles to any member** (section 3.4): harmless roles, but a
+  compromised pipeline could, for instance, give Firestore access to an outside account. The review and the approval
+  before `prd` remain the protection.
 - **The runners' GitHub App key is in the `runners` state** (section 4). The state bucket must stay private.
 - **One Discord application for both environments**, with one interaction URL and one set of `admin_role_ids`: a Discord
   administrator of that server is an administrator of both `dev` and `prd`.
-- **The budget alert only warns** ([observability.md](observability.md#budget-alert)), and needs a billing role the
-  deployer does not have yet. Cost control relies on scale limits (`max_instances`) and on keeping only one always-on instance for each of three functions
+- **The budget alert only warns** ([observability.md](observability.md#budget-alert)): it stops nothing. To create it, the
+  deployer holds `roles/billing.costsManager` on the shared billing account. Cost control relies on scale limits (`max_instances`) and on keeping only one always-on instance for each of three functions
   (`proxy`, `discord-proxy`, `draw-pixel`).
 - **Logs contain user identifiers and coordinates** (they are the same data as the public canvas), and are kept by Cloud
   Logging with its default retention.

@@ -1,0 +1,110 @@
+name: Runners cluster
+
+# Suspends or resumes the cluster of the self-hosted runners of one environment, to save money when nobody works.
+# The runners pool is already at 0 nodes when idle; what is left is the system pool (one Spot node) that hosts the
+# runner controller and listeners. Suspend sets it to 0 nodes, resume back to 1 and waits for the listeners.
+# While suspended, a job aimed at our runners (RUNNER_* variables) stays queued on GitHub and starts after the resume.
+# The node count is not managed by Terraform after creation (ignore_changes in infra/foundation/gke.tf), so a release
+# leaves it as it is.
+on:
+  workflow_dispatch:
+    inputs:
+      env:
+        description: "Environment"
+        type: choice
+        options: [dev, prd]
+        required: true
+        default: dev
+      action:
+        description: "suspend (0 node), resume (1 node, waits for the runners) or status"
+        type: choice
+        options: [status, suspend, resume]
+        required: true
+        default: status
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  cluster:
+    name: ${{ inputs.action }} (${{ inputs.env }})
+    # always GitHub-hosted: our runners live in the cluster this job turns off
+    runs-on: ubuntu-latest
+    # prd waits for the approval of the prd environment's reviewers
+    environment: ${{ inputs.env }}
+    # shared with the deploy and destroy workflows: never resize while the environment is being applied
+    concurrency:
+      group: terraform-${{ inputs.env }}
+      cancel-in-progress: false
+    env:
+      ENV: ${{ inputs.env }}
+      ACTION: ${{ inputs.action }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.DEPLOYER_SA }}
+
+      # kubectl reaches the cluster through this plugin
+      - uses: google-github-actions/setup-gcloud@v2
+        with:
+          install_components: gke-gcloud-auth-plugin
+
+      # the cluster's name and zone come from the same file Terraform uses
+      - name: Find the cluster
+        run: |
+          tfvars="infra/foundation/$ENV.tfvars"
+          cluster=$(sed -n 's/^cluster_name *= *"\(.*\)"/\1/p' "$tfvars")
+          zone=$(sed -n 's/^zone *= *"\(.*\)"/\1/p' "$tfvars")
+          if [ -z "$cluster" ] || [ -z "$zone" ]; then
+            echo "::error::cluster_name or zone not found in $tfvars"
+            exit 1
+          fi
+          echo "CLUSTER=$cluster" >> "$GITHUB_ENV"
+          echo "ZONE=$zone" >> "$GITHUB_ENV"
+          gcloud container clusters get-credentials "$cluster" --zone "$zone"
+
+      - name: Suspend
+        if: inputs.action == 'suspend'
+        run: |
+          # jobs already running keep their pod until they end; the runners pool then empties by itself
+          busy=$(kubectl get pods -n arc-runners --no-headers 2>/dev/null | wc -l)
+          if [ "$busy" -gt 0 ]; then
+            echo "::warning::$busy runner pod(s) still present: their jobs finish, no new job starts until the resume"
+          fi
+          gcloud container clusters resize "$CLUSTER" --node-pool system --num-nodes 0 --zone "$ZONE" --quiet
+
+      - name: Resume
+        if: inputs.action == 'resume'
+        run: |
+          gcloud container clusters resize "$CLUSTER" --node-pool system --num-nodes 1 --zone "$ZONE" --quiet
+          kubectl -n arc-systems wait --for=condition=Available deployment --all --timeout=10m
+          # the controller recreates one listener per scale set; a scale set without its listener gets no job
+          expected=$(kubectl get autoscalingrunnersets -n arc-runners --no-headers | wc -l)
+          for _ in $(seq 60); do
+            ready=$(kubectl get pods -n arc-systems -l app.kubernetes.io/component=runner-scale-set-listener \
+              -o jsonpath='{range .items[*]}{.status.containerStatuses[0].ready}{"\n"}{end}' | grep -c true || true)
+            echo "listeners ready: $ready/$expected"
+            [ "$ready" -ge "$expected" ] && exit 0
+            sleep 10
+          done
+          echo "::error::the listeners are not ready after 10 minutes"
+          exit 1
+
+      - name: Status
+        if: always()
+        run: |
+          {
+            echo "### Runners cluster ($ENV): $CLUSTER"
+            echo
+            echo "| Pool | Nodes |"
+            echo "| --- | --- |"
+            for pool in system runners; do
+              echo "| $pool | $(kubectl get nodes -l cloud.google.com/gke-nodepool=$pool --no-headers 2>/dev/null | wc -l) |"
+            done
+            echo
+            echo "Listeners: $(kubectl get pods -n arc-systems -l app.kubernetes.io/component=runner-scale-set-listener --no-headers 2>/dev/null | grep -c Running || true) running"
+          } | tee -a "$GITHUB_STEP_SUMMARY"

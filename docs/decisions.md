@@ -341,7 +341,8 @@ for all: a broken custom image only stops the Go tests, never the plans, and eac
 CPU and memory heavy).
 
 **Cost.** One more image to keep up to date: GitHub stops sending jobs to a runner 30 days after a newer runner release, so the
-version in the Dockerfile must follow. Two listeners always on, and a first job that waits 1 to 2 minutes for a node. The
+version in the Dockerfile must follow. Two listeners always on (on the one system node, which the *Runners cluster* workflow can
+turn off when nobody works: queued jobs then wait for the resume), and a first job that waits 1 to 2 minutes for a node. The
 repository variables `RUNNER_*` switch any of these jobs back to GitHub's runners.
 
 *Files:* [`infra/runners/main.tf`](../infra/runners/main.tf), [`infra/runners/image/Dockerfile`](../infra/runners/image/Dockerfile), [`scripts/build_runner_image.sh`](../scripts/build_runner_image.sh), [`infra/foundation/registry.tf`](../infra/foundation/registry.tf), [`tests.yml`](../.github/workflows/tests.yml).
@@ -353,7 +354,7 @@ Choices that were made by lack of time, and that a reader should know about:
 | Gap | Consequence |
 | --- | --- |
 | No backup or export of Firestore | the pixels exist only there |
-| The budget alert waits for a billing role | until it is granted, cost control rests on scale limits and the `observability` plan fails |
+| The budget alert only warns | nothing stops the spending: cost control rests on scale limits |
 | One Discord application for `dev` and `prd` | one interaction URL, one set of administrator roles |
 | The signature check does not reject old timestamps | a captured request could be replayed |
 | Four of the seven functions are not traced | only the path of a pixel is |

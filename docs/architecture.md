@@ -355,7 +355,7 @@ set at build time.
 | [`scripts/load_test.py`](../scripts/load_test.py) | Load tests (queue and HTTP paths), with a clean-up mode |
 | [`scripts/scale_test.py`](../scripts/scale_test.py), [`smoke_test.py`](../scripts/smoke_test.py) | Scalability test by steps with a verdict, and a read-only health check of an environment |
 | [`scripts/replay_dlq.py`](../scripts/replay_dlq.py) | Replays messages from a dead-letter queue |
-| [`.github/workflows/`](../.github/workflows) | `terraform-pr` (plans), `terraform-deploy` (release to `prd`), `terraform-deploy-dev`, `terraform-destroy`, `deploy-site`, `tests` (Go and front), `load-runners` |
+| [`.github/workflows/`](../.github/workflows) | `terraform-pr` (plans), `terraform-deploy` (release to `prd`), `terraform-deploy-dev`, `terraform-destroy`, `deploy-site`, `tests` (Go and front), `load-runners`, `smoke-test`, `runners-cluster` (suspend / resume the runners cluster) |
 
 ## 7. Related documents
 

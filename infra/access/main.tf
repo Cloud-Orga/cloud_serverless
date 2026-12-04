@@ -144,24 +144,44 @@ resource "google_project_iam_member" "alexis_datastore" {
 }
 
 # Serverless stack deployed by CI: one role for each family of resources it creates.
-# Warning: roles/resourcemanager.projectIamAdmin allows the holder to grant itself any other project role.
-# This is the tradeoff for letting CI apply IAM permissions for functions; narrow this if the stack no longer needs
-# to manage IAM.
+# The right to edit the project IAM policy is granted separately below, limited to the runtime roles of the functions.
 locals {
   github_deployer_serverless_roles = toset([
-    "roles/run.admin",                       # Cloud Run services for functions and their invocation permissions
-    "roles/cloudfunctions.admin",            # second-generation Cloud Functions
-    "roles/apigateway.admin",                # API, configuration, and gateway
-    "roles/serviceusage.apiKeysAdmin",       # API key
-    "roles/firebaserules.admin",             # Firestore security rules
-    "roles/storage.admin",                   # function source bucket
-    "roles/artifactregistry.admin",          # frontend image registry (creation and upload)
-    "roles/cloudscheduler.admin",            # snapshot scheduler
-    "roles/monitoring.editor",               # dashboards, alerts, and notification channels (observability stack)
-    "roles/logging.configWriter",            # metrics derived from logs (observability stack)
-    "roles/iam.serviceAccountAdmin",         # one service account per function
-    "roles/resourcemanager.projectIamAdmin", # service account roles
+    "roles/run.admin",                 # Cloud Run services for functions and their invocation permissions
+    "roles/cloudfunctions.admin",      # second-generation Cloud Functions
+    "roles/apigateway.admin",          # API, configuration, and gateway
+    "roles/serviceusage.apiKeysAdmin", # API key
+    "roles/firebaserules.admin",       # Firestore security rules
+    "roles/storage.admin",             # function source bucket
+    "roles/artifactregistry.admin",    # frontend image registry (creation and upload)
+    "roles/cloudscheduler.admin",      # snapshot scheduler
+    "roles/monitoring.editor",         # dashboards, alerts, and notification channels (observability stack)
+    "roles/logging.configWriter",      # metrics derived from logs (observability stack)
+    "roles/iam.serviceAccountAdmin",   # one service account per function
   ])
+
+  # The only project-level roles the CI stacks grant (serverless: runtime identities of the functions)
+  deployer_grantable_roles = [
+    "roles/datastore.user",
+    "roles/datastore.viewer",
+    "roles/logging.logWriter",
+    "roles/telemetry.writer",
+    "roles/serviceusage.serviceUsageConsumer",
+  ]
+}
+
+# The deployer may edit the project IAM policy, but only to grant or revoke the roles above: it can no longer give
+# itself (or anyone) Owner, Editor or any admin role.
+resource "google_project_iam_member" "github_deployer_project_iam_admin" {
+  project = var.project_id
+  role    = "roles/resourcemanager.projectIamAdmin"
+  member  = google_service_account.github_deployer.member
+
+  condition {
+    title       = "only-function-runtime-roles"
+    description = "Grant only the runtime roles of the functions"
+    expression  = "api.getAttribute('iam.googleapis.com/modifiedGrantsByRole', []).hasOnly([${join(", ", formatlist("'%s'", local.deployer_grantable_roles))}])"
+  }
 }
 
 # Grants the deployer each role listed above (one binding per role), providing what it needs to deploy the serverless,

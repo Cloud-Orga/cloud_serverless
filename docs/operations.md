@@ -200,7 +200,9 @@ match a role that the person holds on the Discord server (3.8 for the registrati
 | `403` from a Terraform job | the deployer lacks a role: apply the stack `access` of that environment by hand, then re-run. |
 | `Error acquiring the state lock` | another run is using the state, or one was interrupted. Wait for the run. If none is running, release the lock with the identifier shown (`terraform force-unlock <id>`). Never when a run is in progress. |
 | The plan differs from what you read | a saved plan goes stale: plan again before applying. |
-| A release run waits forever | each stack waits for an approval: open the run and review the deployments. |
+| A release run waits forever | the release waits for its approval: open the run and review the deployment. |
+| A test or plan job stays queued ("Waiting for a runner") | the runners cluster of that environment is suspended: resume it (section 3.13). |
+| The `runners` step of a release fails on a timeout | the runners cluster is suspended and the Helm release waits for pods that cannot start: resume it, then re-run. |
 | A tag was pushed on the wrong commit | cancel the run **before approving** (`gh run cancel <id>`): see [deployment.md](deployment.md#5-releasing-to-prd). |
 
 ### 3.12 After a load test
@@ -208,6 +210,26 @@ match a role that the person holds on the Discord server (3.8 for the registrati
 `scripts/load_test.py cleanup --env dev` removes the test pixels (the `load-*` users), their counters, and the test
 messages left in the dead-letter queue. It does not clear the image `tiles/19_19.png` of the bucket, which holds the test
 pixels until the next snapshot rewrites it (or until you delete the object). The script refuses `prd`.
+
+### 3.13 Suspend or resume the runners cluster
+
+When nobody works on the project, the cluster of the self-hosted runners can be turned off to save money: **Actions →
+Runners cluster → Run workflow**, choose the environment and `suspend`, `resume` or `status` (`prd` waits for an
+approval).
+
+- **Suspend** sets the system pool to 0 nodes. The runners pool is already at 0 when idle, so no node is left; the
+  cluster itself stays (its control plane is covered by the GKE free tier), with its configuration and the Helm releases.
+- **Resume** sets the system pool back to 1 node and waits until the controller and one listener per scale set are
+  ready (a few minutes).
+- **While suspended**, a job aimed at our runners stays queued on GitHub and starts after the resume: nothing to change
+  in the `RUNNER_*` variables. To run jobs anyway, empty those variables: the jobs fall back to `ubuntu-latest`.
+- Resume **before a release** that changes the `runners` stack: its Helm release waits for pods that cannot start.
+- Terraform sets the node count only when the pool is created (`ignore_changes` in `infra/foundation/gke.tf`), so a
+  release leaves the cluster as it is, suspended or not.
+
+```bash
+gh workflow run runners-cluster.yml -f env=dev -f action=suspend   # the same from the command line
+```
 
 ## 4. Useful queries
 
