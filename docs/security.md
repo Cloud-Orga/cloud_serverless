@@ -154,8 +154,8 @@ These are not hidden: they are decisions or open points.
 - **The runners' GitHub App key is in the `runners` state** (section 4). The state bucket must stay private.
 - **One Discord application for both environments**, with one interaction URL and one set of `admin_role_ids`: a Discord
   administrator of that server is an administrator of both `dev` and `prd`.
-- **No budget alert is defined in this repository** (the deployer has no billing role: it is set in the console). Cost
-  control relies on scale limits (`max_instances`) and on keeping only one always-on instance for each of three functions
+- **The budget alert only warns** ([observability.md](observability.md#budget-alert)), and needs a billing role the
+  deployer does not have yet. Cost control relies on scale limits (`max_instances`) and on keeping only one always-on instance for each of three functions
   (`proxy`, `discord-proxy`, `draw-pixel`).
 - **Logs contain user identifiers and coordinates** (they are the same data as the public canvas), and are kept by Cloud
   Logging with its default retention.

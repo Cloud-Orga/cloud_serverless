@@ -5,6 +5,7 @@ resource "google_project_service" "monitoring" {
   for_each = toset([
     "monitoring.googleapis.com",
     "logging.googleapis.com",
+    "billingbudgets.googleapis.com", # budget.tf
   ])
 
   service            = each.value
