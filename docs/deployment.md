@@ -54,6 +54,7 @@ variables `WIF_PROVIDER` and `DEPLOYER_SA`.
 | **Terraform Deploy Dev** (`terraform-deploy-dev.yml`) | by hand, from any branch | Deploys `dev`: `foundation`, `runners`, `serverless`, `frontend`, `observability`, then the site. A single stack can be chosen. Each stack runs `plan`, then `apply` of that exact plan. |
 | **Terraform Deploy** (`terraform-deploy.yml`) | push of a tag `v*` | The release to `prd` (section 5). |
 | **Deploy site** (`deploy-site.yml`) | called by the two deploy workflows | Runs `scripts/deploy_site.sh <env>`: the same script that can be run by hand. |
+| **Smoke test** (`smoke-test.yml`) | called at the end of the two deploy workflows (dev: only when all stacks were deployed), or by hand | Runs `scripts/smoke_test.py --env <env>`: about 15 read-only checks of the environment, end to end. A failed first pass is retried once after 2 minutes. Reaches `prd` through the `prd-plan` environment (read-only, no approval). |
 | **Terraform Destroy** (`terraform-destroy.yml`) | by hand | Destroys `frontend`, `serverless`, `runners`, `foundation` of one environment. The name of the environment must be typed twice to confirm. It does not touch `access` or `observability`. |
 | **Load runners** (`load-runners.yml`) | by hand | Starts parallel jobs to show the runners scaling (see [scaling-demo.md](scaling-demo.md)). |
 
@@ -122,9 +123,12 @@ A release is a **signed tag** on `main`. It is made only when a feature works en
    ```
 3. **The pipeline starts.** First a job checks that the tagged commit is on `main` (a tag on another branch is refused). Then
    `foundation`, `runners`, `serverless`, `frontend` and `observability` are applied **one at a time**, each after an
-   approval of the `prd` reviewers, and finally the site is deployed.
+   approval of the `prd` reviewers, then the site is deployed, and finally the **smoke test** checks `prd` end to end
+   (read-only, no approval).
 4. **Approve each stack** in the run page (Review deployments, tick `prd`, Approve and deploy), and read its plan.
-5. **Check `prd`** (section 8).
+5. **Read the smoke test** (last job of the run): its table lists each check as PASS, FAIL or SKIP. A red smoke test means
+   the release is deployed but `prd` is not healthy: see [operations.md](operations.md). Section 8 lists what it does not
+   cover.
 
 Rules and lessons:
 
@@ -161,6 +165,10 @@ Some things cannot or should not be automated:
 - **`access` is applied by hand on `dev` and `prd`**, so a pipeline can never fix its own permissions.
 
 ## 8. Checking a deployment
+
+The deploy workflows end with `scripts/smoke_test.py`, which runs most of these checks; it can also be run by hand from the
+root of the repository (`python3 scripts/smoke_test.py --env <env>`), or from Actions → **Smoke test**. What it does not
+check: the plan (no drift), the dashboard and the alert policies.
 
 ```bash
 # Every service is ready

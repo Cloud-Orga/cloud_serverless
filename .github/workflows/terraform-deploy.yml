@@ -83,3 +83,11 @@ jobs:
     uses: ./.github/workflows/deploy-site.yml
     with:
       env: prd
+
+  # last step: prd is checked end to end, read-only; a red run means the release is deployed but prd is not healthy
+  smoke-prd:
+    name: smoke test (prd)
+    needs: site-prd
+    uses: ./.github/workflows/smoke-test.yml
+    with:
+      env: prd
