@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GRID_SIZE } from '../config';
 import type { BrushShape } from '../types';
-import { brushOffsets, forEachLinePixel, keyToPixel, strokePixels } from './brush';
+import { brushOffsets, stepBrushSize, forEachLinePixel, keyToPixel, strokePixels } from './brush';
 
 /** ASCII art of a footprint: '#' covered, '.' not, '@'/'o' = cursor covered/not */
 function ascii(size: number, shape: BrushShape): string {
@@ -82,12 +82,12 @@ describe('brushOffsets', () => {
         }
     });
 
-    it('clamps the size to 1..16 and caches the arrays', () => {
+    it('clamps the size to 1..100 and caches the arrays', () => {
         expect(brushOffsets(0, 'square')).toBe(brushOffsets(1, 'square'));
         expect(brushOffsets(-5, 'round')).toBe(brushOffsets(1, 'round'));
-        expect(brushOffsets(100, 'square')).toBe(brushOffsets(16, 'square'));
+        expect(brushOffsets(250, 'square')).toBe(brushOffsets(100, 'square'));
         expect(brushOffsets(Number.NaN, 'square')).toBe(brushOffsets(1, 'square'));
-        expect(brushOffsets(16, 'square').length / 2).toBe(256);
+        expect(brushOffsets(100, 'square').length / 2).toBe(10_000);
         expect(brushOffsets(5, 'round')).not.toBe(brushOffsets(5, 'square'));
     });
 });
@@ -184,5 +184,25 @@ describe('keyToPixel', () => {
         for (const [x, y] of [[0, 0], [9999, 0], [0, 9999], [9999, 9999], [1234, 5678]]) {
             expect(keyToPixel(key(x, y))).toEqual({ x, y });
         }
+    });
+});
+
+describe('stepBrushSize', () => {
+    it('steps by 1 up to 10, by 5 up to 50, then by 10', () => {
+        const up: number[] = [];
+        for (let s = 1; s < 100; s = stepBrushSize(s, 1)) up.push(s);
+        expect(up).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90]);
+        expect(stepBrushSize(100, 1)).toBe(100);
+        expect(stepBrushSize(100, -1)).toBe(90);
+        expect(stepBrushSize(50, -1)).toBe(45);
+        expect(stepBrushSize(10, -1)).toBe(9);
+        expect(stepBrushSize(1, -1)).toBe(1);
+    });
+
+    it('snaps a size set with the slider to the next step', () => {
+        expect(stepBrushSize(12, 1)).toBe(15);
+        expect(stepBrushSize(12, -1)).toBe(10);
+        expect(stepBrushSize(73, 1)).toBe(80);
+        expect(stepBrushSize(73, -1)).toBe(70);
     });
 });

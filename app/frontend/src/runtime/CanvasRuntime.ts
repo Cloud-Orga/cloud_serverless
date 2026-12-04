@@ -62,9 +62,9 @@ export class CanvasRuntime {
             },
             onError: (kind, message, detail) => this.onDrawError(kind, message, detail),
         }, {
-            // Every request makes the proxy call Discord: a bounded backlog keeps a huge
-            // brush session from turning into minutes of 503s
-            maxQueue: 5_000,
+            // One request per pixel: two clicks of the largest brush (100 x 100) fit, and a
+            // bounded backlog keeps a huge brush session from turning into minutes of sending
+            maxQueue: 20_000,
             // The worker drops pixels beyond the per-minute limit: wait instead of losing them
             budget: this.budget,
         });
