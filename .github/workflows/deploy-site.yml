@@ -1,7 +1,8 @@
 name: Deploy site
 
 # Construit l'image Docker du front pour un environnement, l'envoie dans Artifact Registry et la déploie sur Cloud Run.
-# Appelé par terraform-deploy.yml, une fois les stacks serverless et frontend appliquées.
+# Appelé par terraform-deploy-dev.yml, une fois les stacks serverless et frontend appliquées
+# (une release lance le même script dans son job unique, pour n'avoir qu'une approbation).
 # La logique est dans scripts/deploy_site.sh : c'est le même script qu'on lance à la main.
 # Seule variable à fournir : DISCORD_CLIENT_ID, identifiant public de l'application Discord (variable de l'environnement).
 

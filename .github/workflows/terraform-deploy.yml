@@ -29,24 +29,19 @@ jobs:
   # A release deploys prd only, after the approval of the prd environment's reviewers.
   # The dev environment is the team's sandbox: it is applied by hand and never touched by a release,
   # so a release cannot overwrite work being tested there.
+  # One job for all the stacks and the site: GitHub asks for an approval per job bound to prd, so a single job means
+  # a single approval per release. The plans to read are those of the release pull request.
   deploy-prd:
-    name: ${{ matrix.stack }} (prd)
+    name: deploy (prd)
     needs: verify-main
     runs-on: ubuntu-latest
     environment: prd
-    # one stack at a time, in this order: the cluster, then the runners on it, then the application, then the site
-    # (access is not here: it holds the deployer's own rights, applied by hand)
-    strategy:
-      max-parallel: 1
-      fail-fast: true
-      matrix:
-        stack: [foundation, runners, serverless, frontend, observability]
     concurrency:
       group: terraform-prd
       cancel-in-progress: false
-    defaults:
-      run:
-        working-directory: infra/${{ matrix.stack }}
+    # one stack at a time, in this order: the cluster, then the runners on it, then the application, then the site
+    # (access is not here: it holds the deployer's own rights, applied by hand); a failed step stops the rest.
+    # Each stack runs plan, then apply of exactly that plan.
     steps:
       - uses: actions/checkout@v4
 
@@ -55,31 +50,62 @@ jobs:
           workload_identity_provider: ${{ vars.WIF_PROVIDER }}
           service_account: ${{ vars.DEPLOYER_SA }}
 
-      - uses: hashicorp/setup-terraform@v3
-
-      # runners stack only: the Go runners' scale set must never point at an image that is not in the registry
+      # gcloud: the Go runner image and the site
       - uses: google-github-actions/setup-gcloud@v2
-        if: matrix.stack == 'runners'
 
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false # deploy_site.sh reads "terraform output -raw", which must stay raw
+
+      - name: foundation
+        working-directory: infra/foundation
+        run: |
+          terraform init -input=false -backend-config=backends/prd.hcl
+          terraform plan -input=false -var-file=prd.tfvars -out=tfplan
+          terraform apply -input=false tfplan
+
+      # the Go runners' scale set must never point at an image that is not in the registry
       - name: Build the Go runner image (if its Dockerfile changed)
-        if: matrix.stack == 'runners'
-        working-directory: .
         run: ./scripts/build_runner_image.sh prd
 
-      - name: Init
-        run: terraform init -input=false -backend-config=backends/prd.hcl
+      - name: runners
+        working-directory: infra/runners
+        run: |
+          terraform init -input=false -backend-config=backends/prd.hcl
+          terraform plan -input=false -var-file=prd.tfvars -out=tfplan
+          terraform apply -input=false tfplan
 
-      - name: Plan
-        run: terraform plan -input=false -var-file=prd.tfvars -out=tfplan
+      - name: serverless
+        working-directory: infra/serverless
+        run: |
+          terraform init -input=false -backend-config=backends/prd.hcl
+          terraform plan -input=false -var-file=prd.tfvars -out=tfplan
+          terraform apply -input=false tfplan
 
-      # applies exactly the plan printed above
-      - name: Apply
-        run: terraform apply -input=false tfplan
+      - name: frontend
+        working-directory: infra/frontend
+        run: |
+          terraform init -input=false -backend-config=backends/prd.hcl
+          terraform plan -input=false -var-file=prd.tfvars -out=tfplan
+          terraform apply -input=false tfplan
 
-  # the site image is built with the addresses of the gateway and of the front: it goes after the prd stacks
-  site-prd:
-    name: site (prd)
+      - name: observability
+        working-directory: infra/observability
+        run: |
+          terraform init -input=false -backend-config=backends/prd.hcl
+          terraform plan -input=false -var-file=prd.tfvars -out=tfplan
+          terraform apply -input=false tfplan
+
+      # the site image is built with the addresses of the gateway and of the front: it goes after the stacks
+      - name: site
+        env:
+          DISCORD_CLIENT_ID: ${{ vars.DISCORD_CLIENT_ID }}
+        run: ./scripts/deploy_site.sh prd
+
+  # last step: prd is checked end to end, read-only; a red run means the release is deployed but prd is not healthy
+  smoke-prd:
+    name: smoke test (prd)
     needs: deploy-prd
-    uses: ./.github/workflows/deploy-site.yml
+    uses: ./.github/workflows/smoke-test.yml
     with:
       env: prd

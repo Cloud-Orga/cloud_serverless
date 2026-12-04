@@ -150,7 +150,8 @@ DISCORD_CLIENT_ID=<id> ./scripts/deploy_site.sh <env>                       # fr
 ```
 
 The pipelines run the same script: *Terraform Deploy Dev* with `stack=all` deploys the site to `dev`, and a release deploys
-it to `prd` after the stacks ([`deploy-site.yml`](../.github/workflows/deploy-site.yml) is called by them, not started by hand).
+it to `prd` after the stacks (Deploy Dev calls [`deploy-site.yml`](../.github/workflows/deploy-site.yml), a release runs the
+script in its own job; neither is started by hand).
 
 ### 5.3 From your machine, a stack of `dev`
 
@@ -167,14 +168,14 @@ Never commit `tfplan`, `.terraform/` or `.build/`.
 
 ### 5.4 To `prd` (a release)
 
-Only on request, through a pull request, a signed tag and an approval for every stack.
+Only on request, through a pull request, a signed tag and one approval.
 
 ```bash
 gh pr create --base main --head dev --title "release: v0.4.2"            # review the Terraform plans on prd, 1 approval, merge commit
 git switch main && git pull
 git log -1 --oneline                                                      # check that this is the merge commit you expect
 git tag -s v0.4.2 -m "v0.4.2"
-git push origin v0.4.2                                                    # starts the pipeline: approve each stack in the run page
+git push origin v0.4.2                                                    # starts the pipeline: approve it once in the run page
 gh run cancel <run-id>                                                    # a run started by mistake: cancel it BEFORE approving
 ```
 

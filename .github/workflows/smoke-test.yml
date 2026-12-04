@@ -1,0 +1,50 @@
+name: Smoke test
+
+# Checks that an environment works, end to end, without writing anything: scripts/smoke_test.py (services ready,
+# Scheduler jobs, gateway and API key, Discord signature, CORS, front). Called at the end of the two deploy workflows,
+# and can be run by hand at any time (for instance just before a demonstration).
+on:
+  workflow_call:
+    inputs:
+      env:
+        description: "Environment to check (dev or prd)"
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      env:
+        description: "Environment to check"
+        type: choice
+        options: [prd, dev]
+        required: true
+        default: prd
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  smoke:
+    name: smoke test (${{ inputs.env }})
+    runs-on: ubuntu-latest
+    # read-only, so prd is reached through prd-plan (prd's variables, no required reviewers): a release does not wait
+    # for one more approval, as for the plans of a release pull request
+    environment: ${{ inputs.env == 'prd' && 'prd-plan' || inputs.env }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.DEPLOYER_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      # right after a deployment a service can still be starting, or the gateway still asleep: one second chance
+      # two minutes later, and only that one decides
+      - name: Smoke test
+        run: |
+          python3 scripts/smoke_test.py --env "${{ inputs.env }}" && exit 0
+          echo "::warning::first pass failed, retrying in 2 minutes"
+          sleep 120
+          python3 scripts/smoke_test.py --env "${{ inputs.env }}"
