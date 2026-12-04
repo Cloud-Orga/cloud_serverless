@@ -51,12 +51,19 @@ resource "google_container_cluster" "main" {
   depends_on = [google_project_service.container]
 }
 
-# Always-on pool for the cluster's own components (DNS, metrics) and the runner controller
+# Pool for the cluster's own components (DNS, metrics) and the runner controller and listeners. One node, always on,
+# except while the cluster is suspended (0 nodes) by the "Runners cluster" workflow (runners-cluster.yml).
 resource "google_container_node_pool" "system" {
   name       = "system"
   cluster    = google_container_cluster.main.id
   location   = var.zone
   node_count = 1
+
+  # node_count only sets the size at creation: afterwards the workflow owns it, so a release never resumes (or
+  # suspends) the cluster by surprise
+  lifecycle {
+    ignore_changes = [node_count]
+  }
 
   management {
     auto_repair  = true
