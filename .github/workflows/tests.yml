@@ -3,6 +3,12 @@ name: Tests
 # Unit tests of the application code. No GCP access: nothing here touches the cloud
 # (the frontend's Firestore smoke test only runs with FIRESTORE_SMOKE=1, never set here).
 on:
+  # after a merge: checks the merged result, and saves the Go and npm caches on dev and main. A pull request can only
+  # restore caches of its own branch, its base branch or the default branch, so without this every new pull request
+  # would start with an empty cache (a Go job with an empty cache took 6 to 8 minutes on our runners)
+  push:
+    branches: [dev, main]
+    paths: ["app/**", ".github/workflows/tests.yml"]
   pull_request:
     branches: [dev, main]
     paths: ["app/**", ".github/workflows/tests.yml"]
@@ -18,8 +24,9 @@ concurrency:
 jobs:
   go:
     name: go (${{ matrix.function }})
-    # GitHub-hosted: -race needs a C compiler, which our runner image does not ship
-    runs-on: ubuntu-latest
+    # switch: set RUNNER_GO_DEV / RUNNER_GO_PRD (repository variables) to the Go scale set (arc-runners-<env>-go),
+    # whose image ships the C compiler -race needs; release PRs into main use prd's runners, the others dev's
+    runs-on: ${{ (github.base_ref == 'main' && (vars.RUNNER_GO_PRD || 'ubuntu-latest')) || vars.RUNNER_GO_DEV || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -44,7 +51,8 @@ jobs:
 
   frontend:
     name: frontend
-    runs-on: ubuntu-latest
+    # switch: same repository variables as the Terraform plans (RUNNER_DEV / RUNNER_PRD, default scale set)
+    runs-on: ${{ (github.base_ref == 'main' && (vars.RUNNER_PRD || 'ubuntu-latest')) || vars.RUNNER_DEV || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: app/frontend

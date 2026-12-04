@@ -41,6 +41,9 @@ module "discord_proxy" {
   # Discord impose 3 secondes : une instance reste chaude pour éviter le démarrage à froid (mesuré > 3 s au premier appel)
   min_instances = 1
 
+  # Plafond d'instances : un pic de requêtes (ou un abus) ne peut pas faire exploser le coût
+  max_instances = 50
+
   # Plusieurs commandes simultanées doivent tenir dans l'instance chaude : avec une requête par instance, la
   # deuxième tomberait sur une instance froide et dépasserait les 3 secondes de Discord.
   # Le code est sûr en concurrence (verrous, tests avec le détecteur de course) ; 1 vCPU est le minimum exigé.
@@ -82,6 +85,9 @@ module "proxy" {
   # Une instance reste chaude : le premier dessin d'un utilisateur ne paie pas un démarrage à froid.
   # Coût : une instance facturée en continu par environnement (comme discord-proxy).
   min_instances = 1
+
+  # Plafond d'instances : la porte d'entrée est celle qui encaisse un pic de requêtes (ou un abus)
+  max_instances = 50
 
   # Un trait de pinceau envoie un pixel par requête : plusieurs requêtes par instance, comme discord-proxy
   concurrency = 40

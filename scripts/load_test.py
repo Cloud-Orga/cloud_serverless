@@ -52,9 +52,20 @@ def api(url, project, tok, body=None, method=None):
     headers = {"Authorization": "Bearer " + tok, "x-goog-user-project": project, "Content-Type": "application/json"}
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(url, data=data, headers=headers, method=method or ("POST" if body is not None else "GET"))
-    with urllib.request.urlopen(req, timeout=60) as r:
-        raw = r.read()
-        return json.loads(raw) if raw else {}
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                raw = r.read()
+                return json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as e:
+            if e.code < 500 and e.code != 429:
+                raise                       # une vraie erreur (droits, requête fausse) : inutile de réessayer
+            err = e
+        except (urllib.error.URLError, OSError) as e:
+            err = e                          # coupure réseau passagère (poignée de main TLS, délai dépassé...)
+        if attempt == 3:
+            raise err
+        time.sleep(2 ** attempt)
 
 
 def now():
@@ -89,10 +100,11 @@ def peak(project, tok, metric, extra, start, end, aligner="ALIGN_MAX", reducer="
     return out
 
 
-def report(project, tok, start, end):
+def report(project, tok, start, end, wait=180):
+    """Affiche les mesures de Cloud Monitoring et les renvoie (pour scale_test.py)."""
     # Cloud Monitoring publie ses points avec plusieurs minutes de retard (file Pub/Sub, instances) : on attend
-    print("\nattente de la publication des mesures (3 minutes)...")
-    time.sleep(180)
+    print(f"\nattente de la publication des mesures ({wait // 60} minutes)...")
+    time.sleep(wait)
     end = now()
     print("\n=== mesures Cloud Monitoring sur la période du test ===")
     sub = 'resource.type="pubsub_subscription" AND resource.label.subscription_id="pixel-events-worker"'
@@ -108,12 +120,14 @@ def report(project, tok, start, end):
     dlq = peak(project, tok, "pubsub.googleapis.com/subscription/num_undelivered_messages",
                'resource.type="pubsub_subscription" AND resource.label.subscription_id="pixel-events-dlq-hold"', start, end)
     print(f"messages en file d'erreurs (pic) : {dlq.get('total', 'n/d')}")
+    result = {"queue_age_s": age.get("total"), "backlog": backlog.get("total"), "instances": inst, "errors_5xx": err, "dlq": dlq.get("total")}
     fs = peak(project, tok, "firestore.googleapis.com/api/request_count", 'resource.type="firestore.googleapis.com/Database"', start, end,
               aligner="ALIGN_RATE", reducer="REDUCE_SUM", group=["metric.label.api_method"])
     print("requêtes Firestore par méthode (pic, req/s) :", {k: round(v, 1) for k, v in sorted(fs.items())} or "aucune")
     codes = peak(project, tok, "firestore.googleapis.com/api/request_count", 'resource.type="firestore.googleapis.com/Database" AND metric.label.response_code!="OK"',
                  start, end, aligner="ALIGN_RATE", reducer="REDUCE_SUM", group=["metric.label.response_code"])
     print("requêtes Firestore en échec (pic, req/s) :", {k: round(v, 1) for k, v in sorted(codes.items())} or "aucune")
+    return result
 
 
 # ---- test de la file --------------------------------------------------------------------------------------
@@ -194,7 +208,9 @@ def cmd_queue(a):
     print(f"\npixels écrits : {written} / {total} en {t_all:.1f} s depuis le début ({written / t_all:.0f} pixels/s de bout en bout)")
     if written < total:
         print(f"MANQUANTS : {total - written} (limite de débit, file d'erreurs ou délai de {a.timeout} s)")
-    report(project, tok, start - dt.timedelta(minutes=1), now())
+    if not getattr(a, "no_report", False):
+        report(project, tok, start - dt.timedelta(minutes=1), now())
+    return {"total": total, "written": written, "seconds": t_all, "publish_rate": sent[0] / t_pub}
 
 
 # ---- test HTTP --------------------------------------------------------------------------------------------
@@ -206,8 +222,11 @@ def percentile(xs, p):
 
 def cmd_http(a):
     project = PROJECTS[a.env]
-    gw = sh("terraform", f"-chdir=infra/serverless", "output", "-raw", "gateway_url")
-    key = sh("terraform", f"-chdir=infra/serverless", "output", "-raw", "api_key")
+    # l'adresse et la clé viennent du projet demandé (et non de l'état Terraform local, qui peut viser un autre environnement)
+    host = sh("gcloud", "api-gateway", "gateways", "describe", "pixel-gw", "--location", "europe-west1", "--project", project,
+              "--format=value(defaultHostname)")
+    gw = "https://" + host
+    key = sh("gcloud", "services", "api-keys", "get-key-string", "pixel-api-key", "--project", project, "--format=value(keyString)")
     if a.target == "pixel":
         req_fn = lambda: urllib.request.Request(f"{gw}/pixel?x={random.randrange(10000)}&y={random.randrange(10000)}", headers={"x-api-key": key})
     elif a.target == "discord":
@@ -242,9 +261,11 @@ def cmd_http(a):
     [t.join() for t in ths]
     n = len(lat)
     print(f"\n{n} requêtes, {n / a.seconds:.0f} req/s | codes : {codes}")
-    print(f"latence ms : p50={percentile(lat, .5):.0f}  p95={percentile(lat, .95):.0f}  p99={percentile(lat, .99):.0f}  max={max(lat):.0f}")
-    tok = token()
-    report(project, tok, start - dt.timedelta(minutes=1), now())
+    print(f"latence ms : p50={percentile(lat, .5):.0f}  p95={percentile(lat, .95):.0f}  p99={percentile(lat, .99):.0f}  max={max(lat, default=0):.0f}")
+    if not getattr(a, "no_report", False):
+        report(project, token(), start - dt.timedelta(minutes=1), now())
+    return {"requests": n, "rps": n / a.seconds, "codes": codes,
+            "p50": percentile(lat, .5), "p95": percentile(lat, .95), "p99": percentile(lat, .99)}
 
 
 # ---- nettoyage --------------------------------------------------------------------------------------------
@@ -314,6 +335,8 @@ def main():
     for name in ("queue", "http", "cleanup"):
         s = sp.add_parser(name)
         s.add_argument("--env", default="dev", choices=PROJECTS)
+        if name != "cleanup":
+            s.add_argument("--no-report", action="store_true", help="n'attend pas et n'affiche pas les mesures de Cloud Monitoring (utilisé par scale_test.py)")
         if name == "queue":
             s.add_argument("--users", type=int, default=1000)
             s.add_argument("--per-user", type=int, default=5)
