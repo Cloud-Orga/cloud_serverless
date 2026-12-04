@@ -72,7 +72,7 @@ npm run lint && npm run typecheck && npm test
 ```
 
 **Infrastructure**: change a stack under `infra/`, open a pull request into `dev` (it runs a Terraform plan), and test it on `dev` with the
-*Terraform Deploy Dev* workflow. `prd` changes only through a release: a signed tag on `main`, with an approval for every stack. The details are
+*Terraform Deploy Dev* workflow. `prd` changes only through a release: a signed tag on `main`, with one approval of the `prd` reviewers. The details are
 in [docs/deployment.md](docs/deployment.md) and [docs/dev-conventions.md](docs/dev-conventions.md).
 
 ## Contributing

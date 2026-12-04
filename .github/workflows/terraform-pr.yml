@@ -2,10 +2,11 @@ name: Terraform PR
 
 # PRs into dev plan the dev sandbox: informative only, not a required check, so a red run does not block the merge.
 # Release PRs into main plan prd: they show what the release will change there, and are required to pass.
+# Every pull request, without a paths filter: the prd plans are required checks of main, and a required check that never
+# runs blocks the merge (a release touching only workflows or docs could not be merged).
 on:
   pull_request:
     branches: [dev, main]
-    paths: ["infra/**", ".github/workflows/terraform-pr.yml"]
   workflow_dispatch:
 
 permissions:

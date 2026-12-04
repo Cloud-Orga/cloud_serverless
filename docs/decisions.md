@@ -232,13 +232,16 @@ release that needs them).
 
 **Problem.** `prd` is the environment that is graded: it must never change by accident, and `dev` must stay free for tests.
 
-**Choice.** `prd` changes only by a **signed tag on `main`**, after a release pull request, and each stack waits for the approval of the
-reviewers. `dev` is deployed by hand from any branch.
+**Choice.** `prd` changes only by a **signed tag on `main`**, after a release pull request, and the release waits for **one approval**
+of the reviewers: all the stacks and the site are one job, because GitHub asks for an approval per job bound to the environment.
+`dev` is deployed by hand from any branch.
 
 **Why.** Every change to `prd` has an author, a plan that was read, and an approval. A tag on a commit that is not on `main` is
 refused. Testing on `dev` goes through the same pipeline as a release.
 
-**Cost.** A release is slow and needs a person for every stack. There is no automatic rollback: a bad release is fixed by a new release.
+**Cost.** A release is slow and needs a person. The approval covers the whole release: the plans are read in the release pull
+request, not stack by stack (with one job per stack, it took six approvals). There is no automatic rollback: a bad release is
+fixed by a new release.
 
 *Files:* [`.github/workflows/terraform-deploy.yml`](../.github/workflows/terraform-deploy.yml), [`.github/workflows/terraform-deploy-dev.yml`](../.github/workflows/terraform-deploy-dev.yml), [`dev-conventions.md`](dev-conventions.md).
 

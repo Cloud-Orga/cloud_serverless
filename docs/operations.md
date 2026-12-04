@@ -17,6 +17,9 @@ only through a release (see [deployment.md](deployment.md)).
 Use it before a demonstration, and after a deployment. Everything is read-only.
 
 `scripts/smoke_test.py --env <env>` runs most of these checks for you in about a minute (it writes nothing, so it is safe on `prd`).
+It also runs at the end of every release and full `dev` deployment, and from Actions → **Smoke test** (choose the environment).
+On macOS with the python.org Python, a `CERTIFICATE_VERIFY_FAILED` on every HTTP check comes from Python's missing root
+certificates, not from the environment: run `Install Certificates.command` from the Python folder in Applications once.
 
 | Check | Command | Healthy |
 | --- | --- | --- |
