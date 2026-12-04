@@ -3,8 +3,9 @@ import { DEFAULT_COLOR_ID, isDrawableColor } from './palette';
 import { isInGrid } from './config';
 import type { BrushShape, DrawStats, SyncStats, Toast, ToastKind, Tool } from './types';
 
-export const MIN_BRUSH_SIZE = 1;
-export const MAX_BRUSH_SIZE = 16;
+import { MAX_BRUSH_SIZE, MIN_BRUSH_SIZE } from './draw/brush';
+
+export { MAX_BRUSH_SIZE, MIN_BRUSH_SIZE };
 const TOAST_LIMIT = 4;
 
 export interface UIState {

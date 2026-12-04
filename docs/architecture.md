@@ -97,7 +97,7 @@ The details of each store are in the storage document. In short:
 
 | Store | Holds | Written by | Read by |
 | --- | --- | --- | --- |
-| **Firestore** (`(default)`, native mode) | `pixels/{x}_{y}`, `ratelimits/{user}`, `config/state` | `draw-pixel`, `admin-cmd` | the front (real time), `get-pixel`, `create-snapshot`, `draw-pixel`, both proxies, `admin-cmd` |
+| **Firestore** (`(default)`, native mode) | `pixels/{x}_{y}`, `ratelimits/{user}`, `config/state`, `users/{user}` | `draw-pixel`, `admin-cmd` | the front (real time), `get-pixel`, `create-snapshot`, `draw-pixel`, both proxies, `admin-cmd` |
 | **Bucket `<project>-snapshots`** (private, versioned) | `tiles/`, `meta/last_snapshot.json`, `snapshots/`, `get/` | `create-snapshot` (`tiles/`, `meta/`), `render-grid` (`snapshots/`, `get/`) | `create-snapshot` (`tiles/`, `meta/`), `render-grid` (`tiles/`, `meta/`) |
 | **Secret Manager** | `discord-public-key` | Terraform | `discord-proxy` |
 | **Bucket `functions_src`** | the zipped source of each function | Terraform | Cloud Run functions build |
@@ -155,6 +155,8 @@ pixel when Firestore notifies its listener.
 `/draw` takes the same path from `discord-proxy` to `pixel-events` (the same message as the web). The proxy answers
 Discord in the same HTTP response ("Pixel sent at (x, y)"), so no webhook call is needed.
 
+![A /draw from Discord](request-flow.png)
+
 ### 3.3 `/get` and `/snapshot`
 
 ```mermaid
@@ -210,8 +212,8 @@ Six Terraform stacks, one folder each under `infra/`. Each environment has its o
 | Stack | Holds |
 | --- | --- |
 | `access` | Workload Identity pool and OIDC provider for GitHub, the `github-deployer` service account and its roles. Applied **by hand** (it holds the deployer's own rights). |
-| `foundation` | VPC, subnet, router and NAT, a zonal private GKE cluster with a system node pool and an autoscaled runner node pool. |
-| `runners` | The GitHub Actions Runner Controller and the runner scale set (Helm) that run the pipelines on the cluster. |
+| `foundation` | VPC, subnet, router and NAT, a zonal private GKE cluster with a system node pool and an autoscaled runner node pool, and the Artifact Registry repository of the runner images. |
+| `runners` | The GitHub Actions Runner Controller and two runner scale sets (Helm) on the runner pool: `arc-runners-<env>` (official image: plans, front tests) and `arc-runners-<env>-go` (our image with `gcc`: Go tests). |
 | `serverless` | API Gateway, the functions, Pub/Sub, Firestore and its rules, the snapshot bucket, Secret Manager, Cloud Scheduler, and the per-function service accounts. |
 | `frontend` | Artifact Registry, the front's service account, and the public Cloud Run service `front`. |
 | `observability` | Log-based metrics, the dashboard, the alert policies, and the e-mail notification channel. |
@@ -243,8 +245,8 @@ Tunable settings (all have a default in `variable.tf`):
   never stored: it is typed once into a script to register the commands. CI authenticates with OIDC.
 - **Reads from the browser are a deliberate exception.** The front listens to Firestore directly for the real-time
   display instead of polling the API; every write goes through the gateway. The security rules enforce it: `pixels`
-  can be read by anyone (there is no secret in a pixel) and never written, `config/state` and `ratelimits/{user}`
-  can only be read one document at a time (no listing), and everything else is closed.
+  can be read by anyone (there is no secret in a pixel) and never written, `config/state`, `ratelimits/{user}` and
+  `users/{user}` can only be read one document at a time (no listing), and everything else is closed.
 - **Private bucket.** Images are never public: Discord receives the image itself or a signed, temporary link.
 
 ## 6. Where is the code
@@ -291,6 +293,7 @@ Every function is its own Go module (`go.mod`) with its tests next to the code (
 | [`ratelimit.go`](../app/functions/draw_pixel/ratelimit.go) | The per-minute counter and how the effective limit is chosen |
 | [`limits.go`](../app/functions/draw_pixel/limits.go) | Reads a user's limit (10 s cache); "unlimited" from 20 000 per minute |
 | [`config.go`](../app/functions/draw_pixel/config.go) | Reads `config/state` (clear date, global limit), cached |
+| [`users.go`](../app/functions/draw_pixel/users.go) | Writes `users/{id}` (the author's Discord name and avatar) when they change, newer-only |
 | [`palette.go`](../app/functions/draw_pixel/palette.go), [`otel.go`](../app/functions/draw_pixel/otel.go), [`metrics.go`](../app/functions/draw_pixel/metrics.go), [`logger.go`](../app/functions/draw_pixel/logger.go) | Palette, telemetry, metrics (outcomes, queue latency), logs |
 
 **`admin_cmd/`**: the `/admin` worker.
@@ -348,7 +351,9 @@ set at build time.
 | [`scripts/register_discord_commands.sh`](../scripts/register_discord_commands.sh) | Registers the slash commands in Discord (the bot token is typed in, never stored) |
 | [`scripts/new_env.sh`](../scripts/new_env.sh), [`bootstrap_env.sh`](../scripts/bootstrap_env.sh) | Create a new environment and prepare its state bucket and access |
 | [`scripts/deploy_site.sh`](../scripts/deploy_site.sh) | Builds and deploys the front image |
+| [`scripts/build_runner_image.sh`](../scripts/build_runner_image.sh) | Builds, checks and pushes the Go runner image when its Dockerfile changed |
 | [`scripts/load_test.py`](../scripts/load_test.py) | Load tests (queue and HTTP paths), with a clean-up mode |
+| [`scripts/scale_test.py`](../scripts/scale_test.py), [`smoke_test.py`](../scripts/smoke_test.py) | Scalability test by steps with a verdict, and a read-only health check of an environment |
 | [`scripts/replay_dlq.py`](../scripts/replay_dlq.py) | Replays messages from a dead-letter queue |
 | [`.github/workflows/`](../.github/workflows) | `terraform-pr` (plans), `terraform-deploy` (release to `prd`), `terraform-deploy-dev`, `terraform-destroy`, `deploy-site`, `tests` (Go and front), `load-runners` |
 

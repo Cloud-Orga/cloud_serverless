@@ -18,9 +18,10 @@ import (
 const chunkSize = 500
 
 // overlap : on relit un peu avant le dernier instant traité. updated_at est l'heure de publication du message
-// (draw-pixel la recopie) : un message rejoué après un échec arrive avec une date ancienne et passerait sinon
-// sous le seuil sans jamais figurer dans une image. Relire est sans danger : une image identique n'est pas réécrite.
-const overlap = 10 * time.Minute
+// (draw-pixel la recopie) : un message réessayé arrive avec une date ancienne et passerait sinon sous le seuil
+// sans jamais figurer dans une image. Couvre les réessais de pixel-events-worker (messaging.tf : 10 tentatives,
+// 5 s -> 120 s, environ 12 min). Relire est sans danger : une image identique n'est pas réécrite.
+const overlap = 13 * time.Minute
 
 // pixel : un document pixels/{x}_{y} de Firestore.
 type pixel struct {

@@ -29,6 +29,9 @@ type drawEvent struct {
 	Y      int    `json:"y"`
 	Color  int    `json:"color"` // numéro de la palette
 	UserID string `json:"user_id"`
+	// Auteur affiché dans l'inspecteur du front ; vides pour un ancien proxy
+	UserName   string `json:"user_name,omitempty"`
+	UserAvatar string `json:"user_avatar,omitempty"`
 }
 
 func init() {
@@ -67,7 +70,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 
 	authCtx, cancelAuth := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancelAuth()
-	userID, err := discordUserID(authCtx, token)
+	user, err := discordIdentity(authCtx, token)
 	if err != nil {
 		if errors.Is(err, errUnauthorized) {
 			logger.WarnContext(r.Context(), "jeton invalide", "correlation_id", correlationID)
@@ -98,7 +101,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if paused {
-		logger.Info("dessin refusé : pause", "correlation_id", correlationID, "user_id", userID)
+		logger.Info("dessin refusé : pause", "correlation_id", correlationID, "user_id", user.ID)
 		writeJSON(w, http.StatusLocked, map[string]string{"error": "dessin en pause", "correlation_id": correlationID})
 		return
 	}
@@ -108,14 +111,14 @@ func handle(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	evt := drawEvent{X: *req.X, Y: *req.Y, Color: *req.Color, UserID: userID}
+	evt := drawEvent{X: *req.X, Y: *req.Y, Color: *req.Color, UserID: user.ID, UserName: user.Name, UserAvatar: user.Avatar}
 	if err := publish(ctx, evt, eventID, correlationID); err != nil {
 		logger.ErrorContext(r.Context(), "publication impossible", "correlation_id", correlationID, "event_id", eventID, "error", err.Error())
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "file indisponible", "correlation_id": correlationID})
 		return
 	}
 
-	logger.InfoContext(r.Context(), "pixel.draw accepté", "correlation_id", correlationID, "event_id", eventID, "user_id", userID, "x", evt.X, "y", evt.Y)
+	logger.InfoContext(r.Context(), "pixel.draw accepté", "correlation_id", correlationID, "event_id", eventID, "user_id", user.ID, "x", evt.X, "y", evt.Y)
 	writeJSON(w, http.StatusAccepted, map[string]string{"event_id": eventID, "correlation_id": correlationID})
 }
 

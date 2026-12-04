@@ -258,7 +258,7 @@ func ratelimitCmd(options string) adminCommand {
 func TestRatelimitDUnUtilisateur(t *testing.T) {
 	state := &fakeState{}
 	msg, err := process(context.Background(), testDeps(state), ratelimitCmd(`[{"name":"limit","value":5},{"name":"user","value":"u7"}]`), publishedAt)
-	if err != nil || state.userLimits["u7"] != 5 || state.defaultLimit != nil || msg != "Limite de <@u7> : 5 pixels par minute. Prise en compte en moins de 10 secondes." {
+	if err != nil || state.userLimits["u7"] != 5 || state.defaultLimit != nil || msg != "Limite de <@u7> : 5 pixels par minute." {
 		t.Errorf("msg=%q err=%v state=%+v", msg, err, state)
 	}
 }
@@ -266,7 +266,7 @@ func TestRatelimitDUnUtilisateur(t *testing.T) {
 func TestRatelimitGlobale(t *testing.T) {
 	state := &fakeState{}
 	msg, err := process(context.Background(), testDeps(state), ratelimitCmd(`[{"name":"limit","value":30}]`), publishedAt)
-	if err != nil || state.defaultLimit == nil || *state.defaultLimit != 30 || len(state.userLimits) != 0 || !strings.HasPrefix(msg, "Limite par défaut : 30") {
+	if err != nil || state.defaultLimit == nil || *state.defaultLimit != 30 || len(state.userLimits) != 0 || msg != "Limite par défaut : 30 pixels par minute." {
 		t.Errorf("msg=%q err=%v state=%+v", msg, err, state)
 	}
 }
@@ -286,5 +286,41 @@ func TestDescribeLimit(t *testing.T) {
 		if got := describeLimit(limit); got != want {
 			t.Errorf("describeLimit(%d) = %q, attendu %q", limit, got, want)
 		}
+	}
+}
+
+func TestReplyReessaieLesErreursPassageres(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		switch calls {
+		case 1:
+			w.WriteHeader(http.StatusBadGateway)
+		case 2:
+			w.Header().Set("Retry-After", "0.01")
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+	}))
+	defer srv.Close()
+	discordAPI, replyBackoff = srv.URL, time.Millisecond
+	t.Cleanup(func() { discordAPI, replyBackoff = "https://discord.com/api/v10", 500*time.Millisecond })
+
+	if err := reply(context.Background(), "app", "tok", "ok"); err != nil || calls != 3 {
+		t.Errorf("err=%v appels=%d, attendu un succès au 3e essai", err, calls)
+	}
+}
+
+func TestReplyAbandonneUnJetonExpire(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	discordAPI = srv.URL
+	t.Cleanup(func() { discordAPI = "https://discord.com/api/v10" })
+
+	if err := reply(context.Background(), "app", "tok", "ok"); err == nil || calls != 1 {
+		t.Errorf("err=%v appels=%d, attendu un seul essai", err, calls)
 	}
 }

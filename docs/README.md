@@ -17,6 +17,7 @@ that maps each feature to its source files.
 | know who can do what, and where the secrets are | [security.md](security.md) |
 | look at logs, traces, metrics and alerts, or read the load-test results | [observability.md](observability.md) |
 | fix a problem (failed messages, a stuck snapshot, an alert) | [operations.md](operations.md) |
+| find the command for a task (get information, test, push, deploy, register Discord commands) | [commands.md](commands.md) |
 | understand why a choice was made | [decisions.md](decisions.md) |
 | contribute: branches, commits, pull requests | [dev-conventions.md](dev-conventions.md) |
 | see how the CI runners scale | [scaling-demo.md](scaling-demo.md) |

@@ -30,16 +30,16 @@ var (
 )
 
 type cacheEntry struct {
-	userID  string
+	user    identity
 	invalid bool // jeton refusé par Discord
 	expires time.Time
 }
 
 // call : un appel à Discord en cours, dont les autres requêtes du même jeton attendent le résultat.
 type call struct {
-	done   chan struct{}
-	userID string
-	err    error
+	done chan struct{}
+	user identity
+	err  error
 }
 
 var (
@@ -56,8 +56,8 @@ func resetAuthCache() {
 	inflight = map[[32]byte]*call{}
 }
 
-// discordUserID donne l'identifiant Discord du porteur du jeton, en interrogeant Discord seulement si nécessaire.
-func discordUserID(ctx context.Context, token string) (string, error) {
+// discordIdentity donne l'utilisateur Discord du porteur du jeton, en interrogeant Discord seulement si nécessaire.
+func discordIdentity(ctx context.Context, token string) (identity, error) {
 	key := sha256.Sum256([]byte(token))
 
 	// Deux tours au plus : si le premier appelant échoue pour une raison qui lui est propre (son délai a expiré),
@@ -68,10 +68,10 @@ func discordUserID(ctx context.Context, token string) (string, error) {
 			authMu.Unlock()
 			if e.invalid {
 				inst.recordAuth(ctx, authRefused)
-				return "", errUnauthorized
+				return identity{}, errUnauthorized
 			}
 			inst.recordAuth(ctx, authHit)
-			return e.userID, nil
+			return e.user, nil
 		}
 
 		if c, ok := inflight[key]; ok {
@@ -81,12 +81,12 @@ func discordUserID(ctx context.Context, token string) (string, error) {
 			select {
 			case <-c.done:
 			case <-ctx.Done():
-				return "", ctx.Err()
+				return identity{}, ctx.Err()
 			}
 			if c.err != nil && isCallerError(c.err) && ctx.Err() == nil && attempt == 0 {
 				continue
 			}
-			return c.userID, c.err
+			return c.user, c.err
 		}
 
 		c := &call{done: make(chan struct{})}
@@ -94,19 +94,19 @@ func discordUserID(ctx context.Context, token string) (string, error) {
 		authMu.Unlock()
 
 		inst.recordAuth(ctx, authMiss)
-		c.userID, c.err = fetchDiscordUserID(ctx, token)
+		c.user, c.err = fetchIdentity(ctx, token)
 
 		authMu.Lock()
 		delete(inflight, key)
 		switch {
 		case c.err == nil:
-			store(key, cacheEntry{userID: c.userID, expires: now().Add(positiveTTL)})
+			store(key, cacheEntry{user: c.user, expires: now().Add(positiveTTL)})
 		case errors.Is(c.err, errUnauthorized):
 			store(key, cacheEntry{invalid: true, expires: now().Add(negativeTTL)})
 		}
 		authMu.Unlock()
 		close(c.done)
-		return c.userID, c.err
+		return c.user, c.err
 	}
 }
 

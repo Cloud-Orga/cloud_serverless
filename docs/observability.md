@@ -163,6 +163,15 @@ carries, in its own documentation, what to look at and what to do.
 
 **The alerts have never fired**, and no e-mail has been received: this is untested end to end.
 
+### Budget alert
+
+A monthly budget for each project (`google_billing_budget.monthly`), on the same e-mail channel: 100 on `dev`, 150 on
+`prd`, in the currency of the billing account. It counts the gross cost, credits excluded, and warns at 50 %, 90 % and
+100 % of the actual spend, and at 100 % of the forecast spend. It only warns: it stops nothing.
+
+The budget lives on the billing account, shared by both projects, and is filtered on one project. Applying it needs
+`roles/billing.costsManager` on that account for `github-deployer`: **until it is granted, the `observability` plan fails**.
+
 ## 7. Performance and scaling
 
 ### 7.1 Method
@@ -284,6 +293,7 @@ snapshot.
 | Log metrics | [`infra/observability/metrics.tf`](../infra/observability/metrics.tf) |
 | The dashboard | [`infra/observability/dashboard.tf`](../infra/observability/dashboard.tf), [`dashboards/overview.json`](../infra/observability/dashboards/overview.json) |
 | The alerts and the e-mail channel | [`infra/observability/alerts.tf`](../infra/observability/alerts.tf), [`notifications.tf`](../infra/observability/notifications.tf) |
+| The budget alert | [`infra/observability/budget.tf`](../infra/observability/budget.tf), [`dev.tfvars`](../infra/observability/dev.tfvars), [`prd.tfvars`](../infra/observability/prd.tfvars) |
 | Load test and replay | [`scripts/load_test.py`](../scripts/load_test.py), [`scripts/replay_dlq.py`](../scripts/replay_dlq.py), [`scripts/test_replay_dlq.py`](../scripts/test_replay_dlq.py) |
 | Tests of the instrumentation | [`draw_pixel/otel_test.go`](../app/functions/draw_pixel/otel_test.go), [`proxy/otel_test.go`](../app/functions/proxy/otel_test.go) |
 

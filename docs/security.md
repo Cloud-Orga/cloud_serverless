@@ -18,11 +18,11 @@ mechanisms of the API are described in [api.md](api.md); the components in the [
 | Caller | Identified by | Checked in |
 | --- | --- | --- |
 | A browser (`POST /draw`, `GET /pixel`) | the API key, and for drawing the user's **Discord access token** | the gateway (key), `proxy` (token, through `GET /users/@me`) |
-| Discord (`POST /discord`) | Discord's **Ed25519 signature** over the timestamp and the body, with the application's public key | `discord-proxy` |
+| Discord (`POST /discord`) | Discord's **Ed25519 signature** over the timestamp and the body, with the application's public key, and a timestamp **within 5 minutes** of the function's clock | `discord-proxy` |
 | The gateway, calling a function | an **OIDC token** of its own service account `gateway-sa` | Cloud Run (invoker role) |
 | Pub/Sub, calling a worker | an **OIDC token** of `pubsub-push-sa` | Cloud Run (invoker role) |
 | A function, calling Firestore, Pub/Sub or the bucket | its own **service account** (no key file: the platform provides the identity) | Google IAM |
-| GitHub Actions | **OIDC** (Workload Identity Federation) | Google Cloud |
+| GitHub Actions | **OIDC** (Workload Identity Federation), only for jobs bound to an allowed GitHub environment | Google Cloud |
 | A person using `/admin` | the **roles** in the signed Discord request | `admin-cmd` |
 
 Details worth knowing:
@@ -68,9 +68,9 @@ to the dead-letter topics and acknowledges on the subscriptions it needs.
 
 ### 3.3 Data access
 
-- **Firestore security rules** (for browsers): `pixels` readable, never writable; `config/state` and `ratelimits/{user}`
-  readable one document at a time; everything else closed. Functions are not subject to the rules and are limited by the
-  roles above. See [storage.md](storage.md#15-security-rules).
+- **Firestore security rules** (for browsers): `pixels` readable, never writable; `config/state`, `ratelimits/{user}`
+  and `users/{user}` readable one document at a time; everything else closed. Functions are not subject to the rules and
+  are limited by the roles above. See [storage.md](storage.md#16-security-rules).
 - **Snapshot bucket**: public access prevented, uniform bucket-level access, only the two service accounts above. Discord
   gets a **signed link valid one hour**, signed through the IAM API with the function's own identity (no private key).
 - **Secret Manager**: one secret, readable only by `discord-proxy`.
@@ -119,7 +119,9 @@ origins, the Discord public key, the administrator role identifier, and the name
 - Every pull request that touches `infra/` runs a Terraform **plan** (`prd` plans for a release pull request, which must pass).
 - A release deploys only if the tagged commit **is on `main`**, and every stack of `prd` waits for the **approval of the
   `prd` reviewers**.
-- **No cloud key**: the pipelines authenticate with OIDC, as an account that only this repository can use.
+- **No cloud key**: the pipelines authenticate with OIDC. The deployer account can be used only by jobs of this repository
+  bound to an allowed GitHub environment (`dev`; `prd` and `prd-plan`, see `github_environments` in
+  [`infra/access`](../infra/access)): a workflow without an environment, or a token from another repository, is refused.
 - The release flow, step by step, is in [deployment.md](deployment.md#5-releasing-to-prd).
 
 ## 6. Abuse controls
@@ -132,6 +134,8 @@ origins, the Discord public key, the administrator role identifier, and the name
 | `/admin pause` and `/admin clear` | an emergency stop and a reset |
 | Input validation (grid 0 to 9999, palette numbers) in the proxies **and again** in the worker | a malformed or hostile message, even from our own proxies |
 | Request body limited to 1 MiB on `/discord` | oversized requests |
+| Signature timestamp within 5 minutes | a captured valid Discord request being replayed later |
+| `max_instances = 50` on `proxy`, `discord-proxy` and `draw-pixel` | a spike or abuse driving cost and Firestore load without limit (33 instances were enough for 2 800 pixels/s) |
 | CORS with an explicit list of origins (no wildcard) | other web sites calling the API from a browser |
 | Dead-letter queues | a poisoned message blocking the others |
 
@@ -143,17 +147,16 @@ These are not hidden: they are decisions or open points.
   it is not a credential. What really identifies and limits a person is the Discord token and the rate limit. This is a
   question worth asking the course staff.
 - **Anybody can read the pixels** (and the Discord identifier of their authors), by design: the canvas is public.
-- **The signature check does not reject old timestamps.** It verifies the signature over the timestamp and the body, but
-  it does not refuse a request whose timestamp is old, so a captured valid request could be sent again. Discord's own
-  guidance recommends a freshness check; adding one is a small change in
-  [`proxy/discord.go`](../app/functions/proxy/discord.go).
+- **A replay inside the 5-minute window is still accepted.** The signature check refuses a timestamp more than 5 minutes
+  from the function's clock, which is the usual compromise; a captured request can be sent again within that window.
 - **The deployer holds `projectIamAdmin`** (section 3.4), protected by the review and approval flow rather than by a
   narrower role.
 - **The runners' GitHub App key is in the `runners` state** (section 4). The state bucket must stay private.
 - **One Discord application for both environments**, with one interaction URL and one set of `admin_role_ids`: a Discord
   administrator of that server is an administrator of both `dev` and `prd`.
-- **No budget alert is defined in this repository.** Cost control relies on scale limits and on keeping only one
-  always-on instance for each of three functions (`proxy`, `discord-proxy`, `draw-pixel`).
+- **The budget alert only warns** ([observability.md](observability.md#budget-alert)), and needs a billing role the
+  deployer does not have yet. Cost control relies on scale limits (`max_instances`) and on keeping only one always-on instance for each of three functions
+  (`proxy`, `discord-proxy`, `draw-pixel`).
 - **Logs contain user identifiers and coordinates** (they are the same data as the public canvas), and are kept by Cloud
   Logging with its default retention.
 

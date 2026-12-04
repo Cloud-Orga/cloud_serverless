@@ -25,7 +25,8 @@ are in the [architecture](architecture.md).
 | 17 | Monitoring with Google's own services, as code |
 | 18 | The front is a container on Cloud Run |
 | 19 | The API key is public; the Discord token is the real identity |
-| 20 | Accepted gaps |
+| 20 | Plans and tests on our runners, applies on GitHub's; two kinds of runners |
+| 21 | Accepted gaps |
 
 ## 1. Writes are asynchronous: accepted, queued, then written
 
@@ -314,14 +315,42 @@ by the server on every draw, and what limits a person is the rate limit.
 
 *Files:* [`infra/serverless/main.tf`](../infra/serverless/main.tf) (`google_apikeys_key.pixel`), [`proxy/auth.go`](../app/functions/proxy/auth.go).
 
-## 20. Accepted gaps
+## 20. Plans and tests on our runners, applies on GitHub's; two kinds of runners
+
+**Problem.** The cluster's runners are Spot nodes that scale from zero, and the cluster is itself created by the pipelines. Not every job
+can, or should, run there. And `go test -race` needs a C compiler that the official runner image does not ship.
+
+**Choice.** The jobs that change nothing run on our runners: the Terraform **plans** and the **tests** (Go and front). The **applies**,
+the destroy, the site and the runner image build run on GitHub's runners. Two scale sets share the runner node pool:
+
+| Scale set (`runs-on`) | Image | Pod | Jobs |
+| --- | --- | --- | --- |
+| `arc-runners-<env>` | the official runner image, version pinned | 700m CPU, 2 per node | plans, front tests, load demo |
+| `arc-runners-<env>-go` | ours: the official image plus `gcc` | 1.4 CPU, 1 per node | Go tests with `-race` |
+
+The image's Dockerfile holds the runner version for both, and its tag is a hash of the Dockerfile: the runners stack's job builds it
+only when the Dockerfile changed, checks it, and pushes it to Artifact Registry before the plan.
+
+**Why.** A plan or a test cut by a Spot preemption is simply re-run. An apply cut in the middle leaves a half-applied stack and a
+stuck state lock, `foundation` and `runners` create, change or delete the cluster the job would run on, and a broken cluster must not
+block a release. Building an image inside a pod would need Docker-in-Docker (privileged pods). Two scale sets rather than one image
+for all: a broken custom image only stops the Go tests, never the plans, and each kind of job gets the pod size it needs (`-race` is
+CPU and memory heavy).
+
+**Cost.** One more image to keep up to date: GitHub stops sending jobs to a runner 30 days after a newer runner release, so the
+version in the Dockerfile must follow. Two listeners always on, and a first job that waits 1 to 2 minutes for a node. The
+repository variables `RUNNER_*` switch any of these jobs back to GitHub's runners.
+
+*Files:* [`infra/runners/main.tf`](../infra/runners/main.tf), [`infra/runners/image/Dockerfile`](../infra/runners/image/Dockerfile), [`scripts/build_runner_image.sh`](../scripts/build_runner_image.sh), [`infra/foundation/registry.tf`](../infra/foundation/registry.tf), [`tests.yml`](../.github/workflows/tests.yml).
+
+## 21. Accepted gaps
 
 Choices that were made by lack of time, and that a reader should know about:
 
 | Gap | Consequence |
 | --- | --- |
 | No backup or export of Firestore | the pixels exist only there |
-| No budget alert in the repository | cost control rests on scale limits |
+| The budget alert waits for a billing role | until it is granted, cost control rests on scale limits and the `observability` plan fails |
 | One Discord application for `dev` and `prd` | one interaction URL, one set of administrator roles |
 | The signature check does not reject old timestamps | a captured request could be replayed |
 | Four of the seven functions are not traced | only the path of a pixel is |

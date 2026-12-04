@@ -3,10 +3,21 @@ import { GRID_SIZE } from '../config';
 import type { BrushShape } from '../types';
 
 export const MIN_BRUSH_SIZE = 1;
-export const MAX_BRUSH_SIZE = 16;
+export const MAX_BRUSH_SIZE = 100;
 
 const clampSize = (size: number) =>
     Number.isFinite(size) ? Math.min(MAX_BRUSH_SIZE, Math.max(MIN_BRUSH_SIZE, Math.round(size))) : MIN_BRUSH_SIZE;
+
+/** Size after one press of [ (-1) or ] (+1): steps of 1 up to 10, 5 up to 50, then 10 */
+export function stepBrushSize(size: number, direction: 1 | -1): number {
+    const s = clampSize(size);
+    if (direction > 0) {
+        const step = s < 10 ? 1 : s < 50 ? 5 : 10;
+        return clampSize(Math.floor(s / step) * step + step);
+    }
+    const step = s <= 10 ? 1 : s <= 50 ? 5 : 10;
+    return clampSize(Math.ceil(s / step) * step - step);
+}
 
 const cacheIndex = (size: number, shape: BrushShape) => (shape === 'round' ? MAX_BRUSH_SIZE : 0) + size - 1;
 

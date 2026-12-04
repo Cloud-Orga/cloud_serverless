@@ -16,3 +16,8 @@ output "alert_policies" {
     google_monitoring_alert_policy.snapshot_failed.display_name,
   ]
 }
+
+output "budget" {
+  description = "Budget mensuel créé"
+  value       = google_billing_budget.monthly.display_name
+}

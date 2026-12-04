@@ -5,7 +5,7 @@ What is stored, where, in which format, who writes it and who reads it. The comp
 
 | Store | Purpose | Lifetime |
 | --- | --- | --- |
-| **Firestore** | the live state: pixels, per-user counters, global settings | kept until deleted by hand (a clear does not delete anything) |
+| **Firestore** | the live state: pixels, per-user counters, global settings, authors' names | kept until deleted by hand (a clear does not delete anything) |
 | **Bucket `<project>-snapshots`** | images of the grid, rebuilt from Firestore | tiles kept; old versions 7 days; `get/` files 1 day |
 | **Secret Manager** | the Discord public key | kept |
 | **Bucket `<project>-functions-src`** | the zipped source of the functions, used to build them | replaced at each deployment |
@@ -15,7 +15,7 @@ What is stored, where, in which format, who writes it and who reads it. The comp
 
 ## 1. Firestore
 
-One database per project: `(default)`, **native mode**, in the region `europe-west1`. Three collections.
+One database per project: `(default)`, **native mode**, in the region `europe-west1`. Four collections.
 
 ### 1.1 `pixels/{x}_{y}`: the canvas
 
@@ -84,13 +84,31 @@ stored one, so a retried or replayed command can never undo a more recent decisi
 `get-pixel` and `create-snapshot` (clear date), and the front. The readers keep the value in memory for a few seconds
 (10 for the limit), which is why a change takes up to 10 seconds to apply.
 
-### 1.4 Index
+### 1.4 `users/{user_id}`: the authors shown in the inspector
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `name` | string | the Discord username (the @) |
+| `avatar` | string | the Discord avatar hash; absent for the default avatar |
+| `updated_at` | timestamp | publication time of the pixel that brought this name |
+
+**Written by:** `draw-pixel`, from the name and avatar the proxies send with each pixel, only when they changed since
+that instance last wrote them, and at most once an hour otherwise (not once per pixel). The write only applies when its
+`updated_at` is newer than the stored one, so a late or replayed message never brings back an old name. Values that
+don't look like Discord's are dropped. **Read by:** the
+front, once per author when a pixel is inspected, and `get-pixel`.
+
+Why not in the pixel: the front downloads pixels by thousands to draw the canvas, and Firestore's web SDK always sends
+whole documents. Kept apart, the name and avatar cost nothing per pixel and are read only on a click. Like the rest of
+the database they are public: Discord shows the same name and avatar to anyone.
+
+### 1.5 Index
 
 One composite index on `pixels`: `chunk` ascending, then `updated_at` ascending. The front asks for "the pixels of these
 chunks that changed after this date", and Firestore refuses a query that mixes an equality and a range without this
 index. It is created by Terraform.
 
-### 1.5 Security rules
+### 1.6 Security rules
 
 Defined in [`firestore.tf`](../infra/serverless/firestore.tf) and enforced for the **browser** (the functions use
 service accounts and are not subject to the rules).
@@ -100,10 +118,11 @@ service accounts and are not subject to the rules).
 | `pixels/*` | read for anyone, **write never** |
 | `config/state` | a single document can be read (`get`), no listing |
 | `ratelimits/{user}` | a single document can be read (`get`), no listing |
+| `users/{user}` | a single document can be read (`get`), no listing |
 | everything else | closed |
 
-A pixel holds nothing secret (the Discord identifier of an author is already visible on the canvas), and a counter only
-holds numbers. No client can write: every change goes through the gateway and the functions.
+A pixel holds nothing secret (the Discord identifier of an author is already visible on the canvas), a counter only
+holds numbers, and a user document only the public Discord name and avatar. No client can write: every change goes through the gateway and the functions.
 
 ## 2. The snapshot bucket
 

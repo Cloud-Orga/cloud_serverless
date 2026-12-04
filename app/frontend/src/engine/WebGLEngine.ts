@@ -98,7 +98,12 @@ export class WebGLEngine {
         this.chunks = new ChunkStore(gl);
 
         this.input = new InputController(canvas, {
-            onInteractionStart: () => this.camera.stop(),
+            onInteractionStart: () => {
+                // A press stops a fly-to where it is: the sync must load that view, not the destination
+                if (!this.camera.isAnimating) return;
+                this.camera.stop();
+                this.cameraMoved();
+            },
             onPan: (dx, dy) => {
                 this.camera.pan(dx, dy);
                 this.cameraMoved();
@@ -332,6 +337,9 @@ export class WebGLEngine {
             const animating = this.camera.update(dt);
             this.lastFrameTime = animating ? time : 0;
             this.callbacks.onZoom(this.camera.zoom);
+            // The cursor and the brush preview depend on the zoom (MIN_PAINT_ZOOM, HOVER_OUTLINE_ZOOM)
+            this.cursorDirty = true;
+            this.updateCursor();
             this.scheduleViewChange();
             this.rehover(); // the pixel under a still mouse moved
             if (animating) this.requestRender();
@@ -520,7 +528,11 @@ export class WebGLEngine {
     }
 
     private stroke(sx: number, sy: number, start: boolean) {
-        if (this.tool !== 'brush' || !this.drawingEnabled) return;
+        // Checked on every move: a wheel zoom-out or a pause mid-stroke must stop the painting
+        if (this.tool !== 'brush' || !this.canPaint()) {
+            this.strokeLast = null;
+            return;
+        }
         const world = this.camera.screenToWorld(sx, sy);
         const p = { x: Math.floor(world.x), y: Math.floor(world.y) };
         const from = start ? null : this.strokeLast;
