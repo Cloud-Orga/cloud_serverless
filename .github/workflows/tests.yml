@@ -9,9 +9,10 @@ on:
   push:
     branches: [dev, main]
     paths: ["app/**", ".github/workflows/tests.yml"]
+  # every pull request, without a paths filter: the go jobs are required checks of main, and a required check that never
+  # runs blocks the merge (a release touching only workflows or docs could not be merged)
   pull_request:
     branches: [dev, main]
-    paths: ["app/**", ".github/workflows/tests.yml"]
   workflow_dispatch:
 
 permissions:

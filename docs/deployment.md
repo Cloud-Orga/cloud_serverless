@@ -12,7 +12,7 @@ flowchart LR
     D -->|"Terraform Deploy Dev (by hand)"| DEV[(dev environment)]
     D -->|"release pull request"| M[main]
     M -->|"signed tag vX.Y.Z"| REL[Terraform Deploy]
-    REL -->|"one stack at a time, each approved"| PRD[(prd environment)]
+    REL -->|"one approval, then one stack at a time"| PRD[(prd environment)]
     REL --> SITE[front image on Cloud Run]
 ```
 
@@ -21,7 +21,7 @@ flowchart LR
 - **No cloud key in GitHub.** The pipelines authenticate to Google Cloud with OIDC (Workload Identity Federation) and
   act as the `github-deployer` service account.
 - **`dev` is a sandbox, `prd` is the reference.** `dev` is deployed by hand, from any branch, to test work through the
-  pipeline. `prd` changes only through a release: a signed tag on `main`, then an approval for every stack.
+  pipeline. `prd` changes only through a release: a signed tag on `main`, then one approval for the whole release.
 
 ## 2. The stacks
 
@@ -49,11 +49,11 @@ variables `WIF_PROVIDER` and `DEPLOYER_SA`.
 
 | Workflow | Trigger | What it does |
 | --- | --- | --- |
-| **Tests** (`tests.yml`) | pull request touching `app/**` | For each of the six functions: `go vet` and `go test -race`. For the front: `npm ci`, lint, type check, tests. No access to Google Cloud. |
-| **Terraform PR** (`terraform-pr.yml`) | pull request into `dev` or `main` touching `infra/**` | For each of the six stacks: `terraform fmt -check`, `init`, `validate` and `plan`. A pull request into `dev` plans `dev` (informative, not blocking); a release pull request into `main` plans `prd` (required to pass). The plan changes nothing. |
+| **Tests** (`tests.yml`) | every pull request into `dev` or `main`; push to `dev` or `main` touching `app/**` (fills the caches) | For each of the six functions: `go vet` and `go test -race`. For the front: `npm ci`, lint, type check, tests. No access to Google Cloud. |
+| **Terraform PR** (`terraform-pr.yml`) | every pull request into `dev` or `main` | For each of the six stacks: `terraform fmt -check`, `init`, `validate` and `plan`. A pull request into `dev` plans `dev` (informative, not blocking); a release pull request into `main` plans `prd` (required to pass). The plan changes nothing. |
 | **Terraform Deploy Dev** (`terraform-deploy-dev.yml`) | by hand, from any branch | Deploys `dev`: `foundation`, `runners`, `serverless`, `frontend`, `observability`, then the site. A single stack can be chosen. Each stack runs `plan`, then `apply` of that exact plan. |
 | **Terraform Deploy** (`terraform-deploy.yml`) | push of a tag `v*` | The release to `prd` (section 5). |
-| **Deploy site** (`deploy-site.yml`) | called by the two deploy workflows | Runs `scripts/deploy_site.sh <env>`: the same script that can be run by hand. |
+| **Deploy site** (`deploy-site.yml`) | called by Terraform Deploy Dev (a release runs the same script in its single job) | Runs `scripts/deploy_site.sh <env>`: the same script that can be run by hand. |
 | **Smoke test** (`smoke-test.yml`) | called at the end of the two deploy workflows (dev: only when all stacks were deployed), or by hand | Runs `scripts/smoke_test.py --env <env>`: about 15 read-only checks of the environment, end to end. A failed first pass is retried once after 2 minutes. Reaches `prd` through the `prd-plan` environment (read-only, no approval). |
 | **Terraform Destroy** (`terraform-destroy.yml`) | by hand | Destroys `frontend`, `serverless`, `runners`, `foundation` of one environment. The name of the environment must be typed twice to confirm. It does not touch `access` or `observability`. |
 | **Load runners** (`load-runners.yml`) | by hand | Starts parallel jobs to show the runners scaling (see [scaling-demo.md](scaling-demo.md)). |
@@ -81,7 +81,7 @@ for `prd`): a workflow without an environment, or a token from another repositor
 | --- | --- | --- |
 | `dev` | plans of `dev`, Deploy Dev | none |
 | `prd-plan` | plans of release pull requests | none (a plan changes nothing) |
-| `prd` | Deploy (release) | **required reviewers**: every stack of a release waits for an approval |
+| `prd` | Deploy (release) | **required reviewers**: a release waits for one approval (all its stacks and the site are one job) |
 
 ## 4. Testing on `dev`
 
@@ -122,10 +122,11 @@ A release is a **signed tag** on `main`. It is made only when a feature works en
    git push origin vX.Y.Z
    ```
 3. **The pipeline starts.** First a job checks that the tagged commit is on `main` (a tag on another branch is refused). Then
-   `foundation`, `runners`, `serverless`, `frontend` and `observability` are applied **one at a time**, each after an
-   approval of the `prd` reviewers, then the site is deployed, and finally the **smoke test** checks `prd` end to end
-   (read-only, no approval).
-4. **Approve each stack** in the run page (Review deployments, tick `prd`, Approve and deploy), and read its plan.
+   a single job, `deploy (prd)`, waits for an approval of the `prd` reviewers and applies `foundation`, `runners`,
+   `serverless`, `frontend` and `observability` **one at a time** (one step each: plan, then apply of that plan), then
+   deploys the site. Finally the **smoke test** checks `prd` end to end (read-only, no approval).
+4. **Approve once** in the run page (Review deployments, tick `prd`, Approve and deploy). The plans to read before are
+   those of the release pull request; each step of the job prints its plan again.
 5. **Read the smoke test** (last job of the run): its table lists each check as PASS, FAIL or SKIP. A red smoke test means
    the release is deployed but `prd` is not healthy: see [operations.md](operations.md). Section 8 lists what it does not
    cover.
@@ -135,10 +136,11 @@ Rules and lessons:
 - Tag the **merge commit that was just created on `main`**, after the merge. A tag made before the merge points to an
   older commit and would deploy old code. Look at the commit with `git log -1` before tagging.
 - If a run was started by mistake, **cancel it before approving** anything (`gh run cancel <id>`). Nothing is deployed
-  until a stack is approved, and runs are queued (one at a time per environment), so a wrong run blocks the right one.
+  until the run is approved, and runs are queued (one at a time per environment), so a wrong run blocks the right one.
 - There is no automatic rollback. To undo a release, revert the change on `dev`, release again as a new `PATCH` version, and
   read the plan. Re-running an **older** tag is not a rollback: Terraform would plan to destroy what was added since.
-- If a stack fails midway, fix the cause and re-run the failed jobs of the same run (they apply only what is missing).
+- If a stack fails midway, fix the cause and re-run the failed job of the same run: the stacks already applied plan no
+  change, the others apply only what is missing.
 
 ## 6. Manual steps
 

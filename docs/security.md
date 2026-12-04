@@ -10,7 +10,7 @@ mechanisms of the API are described in [api.md](api.md); the components in the [
 | The canvas (its integrity) | someone draws without being allowed, floods the grid, or edits it directly | every write goes through the gateway, the queue and `draw-pixel`; the browser cannot write to Firestore; Discord token, per-user rate limit, `/admin pause` |
 | The administrative commands | a regular user tries `/admin` | a Discord role listed in `admin_role_ids`, checked from the signed request |
 | The Google Cloud project | a leaked key, or a function that can do too much | no long-lived key anywhere; one service account per function with only what it needs |
-| The deployments | an untrusted change reaches `prd` | pull request, signed commits, a signed tag on `main`, and a manual approval for every stack |
+| The deployments | an untrusted change reaches `prd` | pull request, signed commits, a signed tag on `main`, and a manual approval of each release |
 | Secrets | a secret ends up in the repository or in a log | the only application secret, the Discord public key, is public by nature; the bot token is never stored |
 
 ## 2. How each caller is identified
@@ -116,9 +116,9 @@ origins, the Discord public key, the administrator role identifier, and the name
 
 - **Signed commits** and **signed release tags** (GPG), so the author of a change is known.
 - **Pull requests only** into `dev`; `main` moves only through a release pull request ([dev-conventions.md](dev-conventions.md)).
-- Every pull request that touches `infra/` runs a Terraform **plan** (`prd` plans for a release pull request, which must pass).
-- A release deploys only if the tagged commit **is on `main`**, and every stack of `prd` waits for the **approval of the
-  `prd` reviewers**.
+- Every pull request runs a Terraform **plan** (`prd` plans for a release pull request, which must pass).
+- A release deploys only if the tagged commit **is on `main`**, and it waits for the **approval of the `prd` reviewers**
+  (one approval covers all the stacks of the release).
 - **No cloud key**: the pipelines authenticate with OIDC. The deployer account can be used only by jobs of this repository
   bound to an allowed GitHub environment (`dev`; `prd` and `prd-plan`, see `github_environments` in
   [`infra/access`](../infra/access)): a workflow without an environment, or a token from another repository, is refused.
