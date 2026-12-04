@@ -161,7 +161,8 @@ carries, in its own documentation, what to look at and what to do.
 | Cluster nodes saturated | CPU above 85 % for 10 minutes |
 | Snapshot failures | one failed pass of `create-snapshot` |
 
-**The alerts have never fired**, and no e-mail has been received: this is untested end to end.
+**The six policies have never fired**: they are untested end to end. The e-mail channel itself works: the budget
+alert below reached it.
 
 ### Budget alert
 
@@ -170,7 +171,10 @@ A monthly budget for each project (`google_billing_budget.monthly`), on the same
 100 % of the actual spend, and at 100 % of the forecast spend. It only warns: it stops nothing.
 
 The budget lives on the billing account, shared by both projects, and is filtered on one project. Applying it needs
-`roles/billing.costsManager` on that account for `github-deployer`: **until it is granted, the `observability` plan fails**.
+`roles/billing.costsManager` on that account for `github-deployer`, granted on both projects.
+
+**Tested end to end on 2026-12-04**: the budget was created on `dev` and on `prd` by the pipeline, and the `dev` budget
+fired its forecast rule the same day (e-mail "100% of budget expected to be reached", €100.00, December 2026).
 
 ## 7. Performance and scaling
 
@@ -261,7 +265,7 @@ The CI runners scale too (nodes added when jobs queue): see [scaling-demo.md](sc
 
 ## 8. Known limits and what is not proven
 
-- **The alerts have never fired**, and the e-mail was never received.
+- **The six alert policies have never fired.** Only the budget alert was seen end to end (section 6).
 - **Only three functions are traced.** The gateway span is not linked to ours.
 - **The dashboard lacks the OpenTelemetry metrics**, and `discord.commands` records nothing.
 - **A small share of metric exports fail** (about two timeouts in 30 minutes under load); traces did not report any failure.

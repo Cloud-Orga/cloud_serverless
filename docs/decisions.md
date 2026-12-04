@@ -354,7 +354,7 @@ Choices that were made by lack of time, and that a reader should know about:
 | Gap | Consequence |
 | --- | --- |
 | No backup or export of Firestore | the pixels exist only there |
-| The budget alert waits for a billing role | until it is granted, cost control rests on scale limits and the `observability` plan fails |
+| The budget alert only warns | nothing stops the spending: cost control rests on scale limits |
 | One Discord application for `dev` and `prd` | one interaction URL, one set of administrator roles |
 | The signature check does not reject old timestamps | a captured request could be replayed |
 | Four of the seven functions are not traced | only the path of a pixel is |
