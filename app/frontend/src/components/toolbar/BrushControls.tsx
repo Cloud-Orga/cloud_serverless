@@ -41,7 +41,7 @@ export function BrushControls() {
         <div className="flex items-center gap-3">
             <label htmlFor={sliderId} title={SIZE_HINT} className="whitespace-nowrap text-xs text-gray-300">
                 Taille{' '}
-                <span className="inline-block w-[2ch] text-right font-semibold tabular-nums text-gray-100">{size}</span>
+                <span className="inline-block w-[3ch] text-right font-semibold tabular-nums text-gray-100">{size}</span>
             </label>
             <input
                 id={sliderId}

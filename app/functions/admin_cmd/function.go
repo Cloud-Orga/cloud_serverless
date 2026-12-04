@@ -183,7 +183,7 @@ func setLimit(ctx context.Context, d deps, a action, at time.Time) (string, erro
 	if !applied {
 		return "Commande ignorée : une limite plus récente a déjà été appliquée.", nil
 	}
-	return fmt.Sprintf("%s : %s. Prise en compte en moins de 10 secondes.", who, describeLimit(limit)), nil
+	return fmt.Sprintf("%s : %s.", who, describeLimit(limit)), nil
 }
 
 func describeLimit(limit int) string {

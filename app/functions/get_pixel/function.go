@@ -27,14 +27,16 @@ type pixelData struct {
 // pixelResponse est la réponse JSON. Une case jamais dessinée est une réponse normale (200),
 // pas une erreur : color vaut 0, comme dans la palette (0 = vide), et le reste est omis.
 type pixelResponse struct {
-	X         int        `json:"x"`
-	Y         int        `json:"y"`
-	Color     int        `json:"color"`
-	ColorName string     `json:"color_name"`
-	Empty     bool       `json:"empty"`
-	UserID    string     `json:"user_id,omitempty"`
-	Chunk     string     `json:"chunk,omitempty"`
-	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+	X          int        `json:"x"`
+	Y          int        `json:"y"`
+	Color      int        `json:"color"`
+	ColorName  string     `json:"color_name"`
+	Empty      bool       `json:"empty"`
+	UserID     string     `json:"user_id,omitempty"`
+	UserName   string     `json:"user_name,omitempty"`
+	UserAvatar string     `json:"user_avatar,omitempty"`
+	Chunk      string     `json:"chunk,omitempty"`
+	UpdatedAt  *time.Time `json:"updated_at,omitempty"`
 }
 
 func init() {
@@ -86,6 +88,14 @@ func handle(w http.ResponseWriter, r *http.Request) {
 		resp.Color = px.Color
 		resp.ColorName = colorName(px.Color)
 		resp.UserID = px.UserID
+		// l'auteur est un plus : une panne de cette lecture n'empêche pas la réponse
+		if px.UserID != "" {
+			if name, avatar, err := loadAuthor(ctx, px.UserID); err != nil {
+				logger.Warn("auteur illisible", "user_id", px.UserID, "error", err.Error())
+			} else {
+				resp.UserName, resp.UserAvatar = name, avatar
+			}
+		}
 		resp.Chunk = px.Chunk
 		resp.UpdatedAt = &px.UpdatedAt
 	}
@@ -113,3 +123,6 @@ func parseCoords(r *http.Request) (x, y int, ok bool) {
 
 // load est une variable pour que les tests remplacent la vraie lecture (comme "save" dans draw-pixel).
 var load = loadFirestore
+
+// loadAuthor est une variable pour la même raison.
+var loadAuthor = loadAuthorFirestore

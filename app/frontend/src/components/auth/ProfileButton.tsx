@@ -31,16 +31,6 @@ export function ProfileButton() {
 
     return (
         <div ref={containerRef} className="pointer-events-auto relative size-10">
-            {open && (
-                <ProfilePanel
-                    id={panelId}
-                    user={user}
-                    onClose={() => {
-                        close();
-                        buttonRef.current?.focus();
-                    }}
-                />
-            )}
             <button
                 ref={buttonRef}
                 type="button"
@@ -56,6 +46,17 @@ export function ProfileButton() {
             >
                 <img src={getAvatarUrl(user, 64)} alt="" className="size-10 rounded-full" />
             </button>
+            {/* After the button, so Tab goes from the avatar into the panel */}
+            {open && (
+                <ProfilePanel
+                    id={panelId}
+                    user={user}
+                    onClose={() => {
+                        close();
+                        buttonRef.current?.focus();
+                    }}
+                />
+            )}
         </div>
     );
 }

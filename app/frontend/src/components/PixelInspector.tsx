@@ -6,6 +6,7 @@ import { getAvatarUrl } from '../auth/discord';
 import { canvasCommands } from '../runtime/bridge';
 import { colorHex, colorLabel, EMPTY_COLOR_ID } from '../palette';
 import { usePixelInfo } from '../hooks/usePixelInfo';
+import { useUserProfile } from '../hooks/useUserProfile';
 import { useNow } from '../hooks/useNow';
 import { buildPixelLink, formatDateTime, formatRelativeTime } from '../lib/format';
 import type { PixelInfo } from '../types';
@@ -146,6 +147,8 @@ function PixelDetails({ info }: { info: PixelInfo }) {
 
 function CompactDetails({ info }: { info: PixelInfo }) {
     const me = useAuthStore((s) => s.user);
+    const other = info.status === 'ready' && !(me && me.id === info.userId) ? info.userId : null;
+    const profile = useUserProfile(other);
     switch (info.status) {
         case 'loading':
             return <span className="text-gray-400">Chargement…</span>;
@@ -158,7 +161,7 @@ function CompactDetails({ info }: { info: PixelInfo }) {
                 <span className="inline-flex max-w-full items-center gap-1.5 align-middle">
                     <span>{colorLabel(info.color)}</span>
                     <span aria-hidden="true" className="text-gray-500">·</span>
-                    <span className="truncate">{me && me.id === info.userId ? 'Vous' : `Discord ${info.userId}`}</span>
+                    <span className="truncate">{other === null ? 'Vous' : profile ? `@${profile.name}` : `Discord ${info.userId}`}</span>
                     <span aria-hidden="true" className="text-gray-500">·</span>
                     <RelativeTime ms={info.updatedAtMs} />
                 </span>
@@ -168,6 +171,9 @@ function CompactDetails({ info }: { info: PixelInfo }) {
 
 function Author({ userId }: { userId: string }) {
     const me = useAuthStore((s) => s.user);
+    const profile = useUserProfile(me && me.id === userId ? null : userId);
+    const userName = profile?.name ?? null;
+    const userAvatar = profile?.avatar ?? null;
 
     if (me && me.id === userId) {
         return (
@@ -178,6 +184,29 @@ function Author({ userId }: { userId: string }) {
         );
     }
 
+    if (userName) {
+        return (
+            <a
+                href={`https://discord.com/users/${encodeURIComponent(userId)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex min-w-0 items-center gap-2 rounded underline-offset-2 hover:underline"
+            >
+                <img
+                    src={getAvatarUrl({ id: userId, avatar: userAvatar }, 32)}
+                    // The hash is the one of the author's last draw: an avatar changed since is gone from the CDN
+                    onError={(e) => { e.currentTarget.src = getAvatarUrl({ id: userId, avatar: null }, 32); }}
+                    alt=""
+                    className="size-4 shrink-0 rounded-full"
+                />
+                <span className="truncate">@{userName}</span>
+                <ExternalLink size={12} aria-hidden="true" className="shrink-0 text-gray-400" />
+                <span className="sr-only">(profil Discord, nouvel onglet)</span>
+            </a>
+        );
+    }
+
+    // Loading, or an author who hasn't drawn since names were recorded
     return (
         <span className="flex flex-col gap-0.5">
             <span>Utilisateur Discord</span>

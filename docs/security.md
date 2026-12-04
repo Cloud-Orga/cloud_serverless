@@ -68,9 +68,9 @@ to the dead-letter topics and acknowledges on the subscriptions it needs.
 
 ### 3.3 Data access
 
-- **Firestore security rules** (for browsers): `pixels` readable, never writable; `config/state` and `ratelimits/{user}`
-  readable one document at a time; everything else closed. Functions are not subject to the rules and are limited by the
-  roles above. See [storage.md](storage.md#15-security-rules).
+- **Firestore security rules** (for browsers): `pixels` readable, never writable; `config/state`, `ratelimits/{user}`
+  and `users/{user}` readable one document at a time; everything else closed. Functions are not subject to the rules and
+  are limited by the roles above. See [storage.md](storage.md#16-security-rules).
 - **Snapshot bucket**: public access prevented, uniform bucket-level access, only the two service accounts above. Discord
   gets a **signed link valid one hour**, signed through the IAM API with the function's own identity (no private key).
 - **Secret Manager**: one secret, readable only by `discord-proxy`.

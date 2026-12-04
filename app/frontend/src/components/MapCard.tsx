@@ -90,9 +90,9 @@ function ZoomRow() {
             <span className={cardRowIcon} title="Zoom">
                 <ZoomIn size={16} aria-hidden="true" />
             </span>
-            <div className="flex min-w-0 flex-1 items-center">
-                <IconButton label="Dézoomer" shortcut="-" icon={Minus} className="-ml-2" onClick={() => canvasCommands.zoomBy(1 / ZOOM_STEP)} />
-                <span className="min-w-[7ch] text-center font-mono text-sm tabular-nums text-gray-100">{formatZoom(zoom)}</span>
+            <div className="flex h-8 min-w-0 flex-1 items-center rounded-lg bg-white/5">
+                <IconButton label="Dézoomer" shortcut="-" icon={Minus} onClick={() => canvasCommands.zoomBy(1 / ZOOM_STEP)} />
+                <span className="min-w-0 flex-1 text-center font-mono text-sm tabular-nums text-gray-100">{formatZoom(zoom)}</span>
                 <IconButton label="Zoomer" shortcut="+" icon={Plus} onClick={() => canvasCommands.zoomBy(ZOOM_STEP)} />
             </div>
             <IconButton label="Voir toute la carte" shortcut="F" icon={Maximize} iconSize={15} onClick={() => canvasCommands.fitToMap()} />
