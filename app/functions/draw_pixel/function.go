@@ -8,7 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/GoogleCloudPlatform/functions-framework-go/functions"
 	"go.opentelemetry.io/otel/attribute"
@@ -43,6 +47,25 @@ type drawEvent struct {
 	Y      int    `json:"y"`
 	Color  int    `json:"color"` // numéro de la palette (config/palette.json), pas un code RGB
 	UserID string `json:"user_id"`
+	// Auteur affiché dans l'inspecteur : nom d'utilisateur et hash d'avatar Discord, facultatifs
+	UserName   string `json:"user_name,omitempty"`
+	UserAvatar string `json:"user_avatar,omitempty"`
+}
+
+var avatarHash = regexp.MustCompile(`^(a_)?[0-9a-f]{32}$`)
+
+// author garde le nom et l'avatar seulement s'ils ont la forme de Discord : un auteur illisible n'empêche
+// pas le pixel d'être écrit, il s'affiche comme un ancien pixel (sans nom). Les caractères invisibles ou de
+// contrôle sont refusés : ils pourraient maquiller l'affichage du nom.
+func author(evt drawEvent) (name, avatar string) {
+	n := utf8.RuneCountInString(evt.UserName)
+	if n >= 2 && n <= 32 && !strings.ContainsFunc(evt.UserName, func(r rune) bool { return unicode.Is(unicode.C, r) }) {
+		name = evt.UserName
+	}
+	if avatarHash.MatchString(evt.UserAvatar) {
+		avatar = evt.UserAvatar
+	}
+	return name, avatar
 }
 
 func init() {
@@ -142,6 +165,7 @@ func handle(w http.ResponseWriter, r *http.Request) {
 	inst.recordProcessed(ctx, outcomeWritten)
 	inst.recordQueueLatency(ctx, env.Message.PublishTime)
 	span.SetAttributes(attribute.String("pixel.outcome", outcomeWritten))
+	rememberAuthor(ctx, evt, at)
 	logger.InfoContext(ctx, "pixel traité", "message_id", messageID, "correlation_id", correlationID, "user_id", evt.UserID, "x", evt.X, "y", evt.Y)
 	w.WriteHeader(http.StatusOK)
 }

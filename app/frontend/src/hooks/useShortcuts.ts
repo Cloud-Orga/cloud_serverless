@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { stepBrushSize } from '../draw/brush';
 import { useUIStore } from '../store';
 import { canvasCommands } from '../runtime/bridge';
 
@@ -63,10 +64,10 @@ export function useShortcuts() {
                     canvasCommands.placeSelected();
                     break;
                 case '[':
-                    s.setBrushSize(s.brushSize - 1);
+                    s.setBrushSize(stepBrushSize(s.brushSize, -1));
                     break;
                 case ']':
-                    s.setBrushSize(s.brushSize + 1);
+                    s.setBrushSize(stepBrushSize(s.brushSize, 1));
                     break;
                 case '+':
                 case '=':

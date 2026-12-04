@@ -19,7 +19,7 @@ describe('watchServerState', () => {
         vi.doMock('./firebase', () => ({ getDb: () => ({}) }));
         vi.doMock('firebase/firestore', () => ({
             doc: () => ({}),
-            onSnapshot: (_ref: unknown, obs: { error: (e: { code: string }) => void }) => {
+            onSnapshot: (_ref: unknown, _opts: unknown, obs: { error: (e: { code: string }) => void }) => {
                 obs.error({ code: 'permission-denied' });
                 return () => {};
             },
@@ -42,7 +42,7 @@ describe('watchServerState after a clear', () => {
         vi.doMock('firebase/firestore', async (importOriginal) => ({
             ...(await importOriginal<typeof import('firebase/firestore')>()),
             doc: () => ({}),
-            onSnapshot: (_ref: unknown, obs: typeof observer) => {
+            onSnapshot: (_ref: unknown, _opts: unknown, obs: typeof observer) => {
                 observer = obs;
                 return () => {};
             },
@@ -52,8 +52,10 @@ describe('watchServerState after a clear', () => {
         const { watchServerState: watch } = await import('./serverState');
         const cb = vi.fn();
         watch(cb);
-        observer!.next({ data: () => ({ paused: true, cleared_at: Ts.fromMillis(42) }) });
+        observer!.next({ data: () => ({ paused: true, cleared_at: Ts.fromMillis(42) }), exists: () => true, metadata: { fromCache: false } });
+        observer!.next({ data: () => undefined, exists: () => false, metadata: { fromCache: true } }); // offline cache: ignored
         observer!.error({ code: 'unavailable' });
+        expect(cb).toHaveBeenCalledTimes(2);
         expect(cb).toHaveBeenLastCalledWith({ paused: false, clearedAtMs: 42, defaultLimit: null });
         vi.doUnmock('./firebase');
         vi.doUnmock('firebase/firestore');

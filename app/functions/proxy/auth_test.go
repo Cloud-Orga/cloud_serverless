@@ -35,12 +35,12 @@ func fauxDiscord(t *testing.T, status int, body string) *http.Request {
 func TestUserIDValide(t *testing.T) {
 	fauxDiscord(t, http.StatusOK, `{"id":"u42"}`)
 
-	id, err := discordUserID(context.Background(), "jeton")
+	id, err := discordIdentity(context.Background(), "jeton")
 	if err != nil {
 		t.Fatalf("erreur inattendue : %v", err)
 	}
-	if id != "u42" {
-		t.Errorf("id = %q, attendu u42", id)
+	if id.ID != "u42" {
+		t.Errorf("id = %q, attendu u42", id.ID)
 	}
 }
 
@@ -48,7 +48,7 @@ func TestUserIDValide(t *testing.T) {
 func TestRequeteEnvoyeeADiscord(t *testing.T) {
 	received := fauxDiscord(t, http.StatusOK, `{"id":"u42"}`)
 
-	if _, err := discordUserID(context.Background(), "jeton123"); err != nil {
+	if _, err := discordIdentity(context.Background(), "jeton123"); err != nil {
 		t.Fatal(err)
 	}
 	if received.Method != http.MethodGet {
@@ -65,7 +65,7 @@ func TestRequeteEnvoyeeADiscord(t *testing.T) {
 func TestJetonRefuse(t *testing.T) {
 	fauxDiscord(t, http.StatusUnauthorized, `{}`)
 
-	_, err := discordUserID(context.Background(), "mauvais")
+	_, err := discordIdentity(context.Background(), "mauvais")
 	if !errors.Is(err, errUnauthorized) {
 		t.Errorf("erreur = %v, attendu errUnauthorized", err)
 	}
@@ -75,7 +75,7 @@ func TestJetonRefuse(t *testing.T) {
 func TestDiscordEnPanne(t *testing.T) {
 	fauxDiscord(t, http.StatusInternalServerError, `{}`)
 
-	_, err := discordUserID(context.Background(), "jeton")
+	_, err := discordIdentity(context.Background(), "jeton")
 	if err == nil {
 		t.Fatal("une erreur était attendue")
 	}
@@ -92,7 +92,7 @@ func TestReponseSansIdentifiant(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			fauxDiscord(t, http.StatusOK, body)
-			if _, err := discordUserID(context.Background(), "jeton"); err == nil {
+			if _, err := discordIdentity(context.Background(), "jeton"); err == nil {
 				t.Error("une erreur était attendue")
 			}
 		})
@@ -119,7 +119,7 @@ func TestDiscordTropLent(t *testing.T) {
 	})
 
 	start := time.Now()
-	_, err := discordUserID(context.Background(), "jeton")
+	_, err := discordIdentity(context.Background(), "jeton")
 	if err == nil {
 		t.Fatal("une erreur de délai était attendue")
 	}

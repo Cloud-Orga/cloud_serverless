@@ -21,10 +21,11 @@ export const isInGrid = (x: number, y: number) =>
     Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < GRID_SIZE && y < GRID_SIZE;
 
 /**
- * Minimum zoom (CSS px per pixel) to paint with the brush. Zoomed further out a
- * drag would cover thousands of pixels the user cannot even see: it pans instead.
+ * Minimum zoom (CSS px per pixel) to paint with the brush: 50 %, one screen pixel for two
+ * pixels of the grid. Zoomed further out a drag would cover far more pixels than the user
+ * can see: it pans instead.
  */
-export const MIN_PAINT_ZOOM = 2;
+export const MIN_PAINT_ZOOM = 0.5;
 
 /** Pixel index inside its chunk (row-major) */
 export const localIndex = (x: number, y: number) => (y % CHUNK_SIZE) * CHUNK_SIZE + (x % CHUNK_SIZE);

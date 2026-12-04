@@ -404,6 +404,18 @@ describe('scheduler', () => {
         expect(transport.calls[1].req.x).toBe(0);
     });
 
+    it('retries a 423 quickly and quietly right after a resume (proxy cache still stale)', async () => {
+        const q = make({ concurrency: 1, confirmTimeoutMs: 600_000 });
+        q.setHeld(true);
+        q.enqueue(range(1));
+        q.setHeld(false);
+        transport.next(err('paused', 423, 'dessin en pause'));
+        await flush();
+        expect(hooks.onError).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(transport.calls).toHaveLength(2);
+    });
+
     it('resends a pixel refused with 423 as soon as the pause ends', async () => {
         const q = make({ concurrency: 1, confirmTimeoutMs: 600_000 });
         q.enqueue(range(1));

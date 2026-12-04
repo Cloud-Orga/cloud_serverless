@@ -17,7 +17,12 @@ const KIND: Record<ToastKind, { icon: typeof Info; color: string; label: string 
 /** Notifications from store.toasts; newest last, auto-dismissed, paused while hovered or focused */
 export function Toasts({ className = '', limit = Infinity }: { className?: string; limit?: number }) {
     const all = useUIStore((s) => s.toasts);
+    const dismiss = useUIStore((s) => s.dismissToast);
     const toasts = all.length > limit ? all.slice(-limit) : all;
+    // Toasts beyond the limit are removed, not hidden: hidden ones would come back later with a fresh timer
+    useEffect(() => {
+        if (all.length > limit) all.slice(0, all.length - limit).forEach((t) => dismiss(t.id));
+    }, [all, limit, dismiss]);
     const lastError = findLast(all, (t) => t.kind === 'error');
     const lastOther = findLast(all, (t) => t.kind !== 'error');
 

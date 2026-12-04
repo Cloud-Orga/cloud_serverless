@@ -233,8 +233,10 @@ func TestDiscordEchecPublication(t *testing.T) {
 	t.Cleanup(func() { publishDiscord = publishCommand })
 
 	rec := serve(signedRequest(priv, adminCommand))
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("code=%d, attendu 503 (jamais un faux accusé)", rec.Code)
+	content, ephemeral, typ := drawReply(t, rec.Body.String())
+	// jamais un faux accusé différé : un message privé qui dit que la commande n'est pas partie
+	if rec.Code != http.StatusOK || typ != 4 || !ephemeral || !strings.Contains(content, "indisponible") {
+		t.Errorf("code=%d type=%d privé=%v contenu=%q", rec.Code, typ, ephemeral, content)
 	}
 }
 

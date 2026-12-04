@@ -3,6 +3,8 @@ const AUTHORIZE_URL = 'https://discord.com/oauth2/authorize';
 const CDN_URL = 'https://cdn.discordapp.com';
 const SCOPES = ['identify'];
 const STATE_KEY = 'discord_oauth_state';
+/** Query string of the page that started the login (a shared pixel link), restored after it */
+const RETURN_KEY = 'discord_oauth_return';
 
 const CLIENT_ID = import.meta.env.VITE_DISCORD_CLIENT_ID;
 const REDIRECT_URI = import.meta.env.VITE_DISCORD_REDIRECT_URI ?? window.location.origin;
@@ -36,6 +38,7 @@ export function redirectToDiscord() {
     if (!CLIENT_ID) throw new Error('VITE_DISCORD_CLIENT_ID is not defined');
     const state = randomState();
     sessionStorage.setItem(STATE_KEY, state);
+    sessionStorage.setItem(RETURN_KEY, window.location.search);
     const params = new URLSearchParams({
         client_id: CLIENT_ID,
         redirect_uri: REDIRECT_URI,
@@ -52,9 +55,13 @@ export function consumeCallback(): CallbackResult {
     if (!hash.has('access_token') && !hash.has('error')) return null;
 
     const expectedState = sessionStorage.getItem(STATE_KEY);
+    const returnSearch = sessionStorage.getItem(RETURN_KEY) ?? '';
     sessionStorage.removeItem(STATE_KEY);
-    // The token must not stay in the address bar (history, screenshots, shared links)
-    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    sessionStorage.removeItem(RETURN_KEY);
+    // The token must not stay in the address bar (history, screenshots, shared links). Discord
+    // only returns to the bare origin: put back the pixel link the login started from
+    const search = window.location.search || (returnSearch.startsWith('?') ? returnSearch : '');
+    window.history.replaceState(null, '', window.location.pathname + search);
 
     const error = hash.get('error');
     if (error) {
@@ -76,11 +83,12 @@ export async function fetchCurrentUser(accessToken: string): Promise<DiscordUser
     return response.json();
 }
 
-export function getAvatarUrl(user: DiscordUser, size = 128): string {
+export function getAvatarUrl(user: Pick<DiscordUser, 'id' | 'avatar'>, size = 128): string {
     if (user.avatar) {
         const ext = user.avatar.startsWith('a_') ? 'gif' : 'png';
-        return `${CDN_URL}/avatars/${user.id}/${user.avatar}.${ext}?size=${size}`;
+        return `${CDN_URL}/avatars/${encodeURIComponent(user.id)}/${encodeURIComponent(user.avatar)}.${ext}?size=${size}`;
     }
-    const index = Number((BigInt(user.id) >> BigInt(22)) % BigInt(6));
+    // Default avatar picked from the id, as Discord does; any id that is not a snowflake gets the first one
+    const index = /^\d+$/.test(user.id) ? Number((BigInt(user.id) >> BigInt(22)) % BigInt(6)) : 0;
     return `${CDN_URL}/embed/avatars/${index}.png`;
 }
