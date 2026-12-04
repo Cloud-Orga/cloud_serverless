@@ -3,6 +3,12 @@ name: Tests
 # Unit tests of the application code. No GCP access: nothing here touches the cloud
 # (the frontend's Firestore smoke test only runs with FIRESTORE_SMOKE=1, never set here).
 on:
+  # after a merge: checks the merged result, and saves the Go and npm caches on dev and main. A pull request can only
+  # restore caches of its own branch, its base branch or the default branch, so without this every new pull request
+  # would start with an empty cache (a Go job with an empty cache took 6 to 8 minutes on our runners)
+  push:
+    branches: [dev, main]
+    paths: ["app/**", ".github/workflows/tests.yml"]
   pull_request:
     branches: [dev, main]
     paths: ["app/**", ".github/workflows/tests.yml"]
