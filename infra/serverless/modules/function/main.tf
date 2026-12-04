@@ -4,6 +4,13 @@ locals {
   sa_id = "${var.name}-fn-sa"
 }
 
+# Build identity, created by the access stack (build.tf). Read rather than written as a string: when access has not been
+# applied on this environment yet, the plan fails here with a clear error instead of the builds failing at apply time.
+data "google_service_account" "builder" {
+  project    = var.project_id
+  account_id = "function-builder"
+}
+
 # Identité d'exécution dédiée : par défaut elle n'a aucun droit
 resource "google_service_account" "this" {
   account_id   = local.sa_id
@@ -57,6 +64,8 @@ resource "google_cloudfunctions2_function" "this" {
   build_config {
     runtime     = var.runtime
     entry_point = var.entry_point
+    # dedicated build identity: the default Compute service account (Editor) is no longer used
+    service_account = data.google_service_account.builder.name
     source {
       storage_source {
         bucket = var.source_bucket
